@@ -36,6 +36,7 @@ $user = $user ?? Auth::user();
     <?php if ($user): ?>
     <nav class="nav">
         <a href="index.php" class="nav-link">Dashboard</a>
+        <a href="campaigns.php" class="nav-link">Campaigns</a>
         <a href="creatives.php" class="nav-link">Creative Library</a>
         <?php if ($user['role'] === 'main'): ?>
         <a href="campaign_new.php" class="btn btn-gold">+ New Campaign</a>

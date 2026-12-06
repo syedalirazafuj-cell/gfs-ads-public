@@ -304,3 +304,17 @@ label input[type="url"]:focus, label input[type="datetime-local"]:focus {
 }
 .notes ul { margin: 4px 0 10px; padding-inline-start: 20px; }
 .notes li { margin-bottom: 3px; }
+
+/* ---------- Campaigns page (per-campaign stats, Dec 2026) ---------- */
+.filter-bar .muted { margin: 12px 0 0; }
+.campaign-row { border-top: 1px solid var(--border); padding-top: 18px; margin-top: 18px; }
+.campaign-title { margin: 0; font-size: 17px; font-weight: 800; color: var(--navy); }
+.campaign-title a { color: var(--navy); text-decoration: none; }
+.campaign-title a:hover { color: var(--gold-dark); text-decoration: underline; }
+.campaign-name { margin-top: 14px; }
+.campaign-link { margin: 12px 0 0; font-size: 14px; }
+.campaigns-link { margin: 14px 0 0; font-size: 14.5px; }
+.back-line { margin: 0 0 14px; font-size: 14.5px; }
+.campaign-link a, .campaigns-link a, .back-line a { color: var(--navy); font-weight: 700; text-decoration: none; }
+.campaign-link a:hover, .campaigns-link a:hover, .back-line a:hover { color: var(--gold-dark); text-decoration: underline; }
+table.mini tr.total-row td { font-weight: 800; background: var(--gold-soft); border-top: 2px solid var(--gold); }

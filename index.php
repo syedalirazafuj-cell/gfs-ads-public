@@ -133,6 +133,7 @@ require __DIR__ . '/_header.php';
             <p>This platform is fully built into the dashboard. Its figures will appear here, and campaign creation on it will open automatically, as soon as its connection token is added. Nothing is broken — this step is simply waiting on the platform's approval.</p>
         </div>
         <?php endif; ?>
+        <p class="campaigns-link"><a href="campaigns.php?platform=<?= e($key) ?>">View campaigns →</a></p>
     </div>
     <?php endforeach; ?>
 </section>

@@ -33,14 +33,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($user['role'] ?? '') === 'main') {
         $config = require $configFile;
         $config['meta']['access_token'] = $token;
         $config['meta']['ad_account_id'] = $accountId;
-        $written = file_put_contents(
-            $configFile,
-            "<?php\nreturn " . var_export($config, true) . ";\n"
-        );
+        $configContent = "<?php\nreturn " . var_export($config, true) . ";\n";
+        $written = file_put_contents($configFile, $configContent);
         if ($written === false) {
             $message = 'The settings file could not be written on the server. Nothing was saved.';
             $messageOk = false;
         } else {
+            // Keep the self-protection backup in step (see src/bootstrap.php):
+            // the same content goes to <parent of the app home>/gfs-backup/,
+            // outside both deployment trees, so a wiped settings file can be
+            // restored automatically. Best effort — the live config above is
+            // what matters; the backup content is never logged or displayed.
+            $backupDir = dirname(GFS_ADS_HOME) . '/gfs-backup';
+            if (!is_dir($backupDir)) {
+                @mkdir($backupDir, 0775, true);
+            }
+            @file_put_contents($backupDir . '/config.php', $configContent);
             $GLOBALS['gfs_config'] = $config;
             // One live, read-only test: last 7 days of campaign insights.
             $client = new MetaAdsClient();
