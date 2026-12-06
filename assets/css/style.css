@@ -318,3 +318,34 @@ label input[type="url"]:focus, label input[type="datetime-local"]:focus {
 .campaign-link a, .campaigns-link a, .back-line a { color: var(--navy); font-weight: 700; text-decoration: none; }
 .campaign-link a:hover, .campaigns-link a:hover, .back-line a:hover { color: var(--gold-dark); text-decoration: underline; }
 table.mini tr.total-row td { font-weight: 800; background: var(--gold-soft); border-top: 2px solid var(--gold); }
+
+/* ---------- Campaigns: Today line, Today strip, period pills, best day ---------- */
+.today-line {
+    margin: 12px 0 0; font-size: 14px;
+    background: var(--gold-soft); border: 1px solid #E8D48A;
+    border-radius: var(--radius-soft); padding: 8px 12px;
+}
+.today-line strong { color: var(--navy); }
+.today-strip {
+    margin-top: 16px;
+    background: linear-gradient(180deg, #FFFDF4, var(--gold-soft));
+    border: 1.5px solid var(--gold);
+    border-radius: var(--radius-soft);
+    padding: 14px 16px;
+}
+.today-strip .today-head { font-weight: 800; color: var(--navy-dark); font-size: 15.5px; }
+.today-strip .stat-grid { margin-top: 10px; }
+.today-strip .stat { background: #fff; }
+.today-strip .muted { margin: 8px 0 2px; }
+.range-bar { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.range-bar .btn { flex: 1 1 150px; }
+.best-day { margin-top: 18px; }
+.best-day h3 { margin: 0; font-size: 15.5px; font-weight: 800; color: var(--navy); }
+.best-day .stat-grid { margin-top: 10px; }
+table.mini tr.today-row td { background: var(--wait-bg); }
+.today-tag {
+    display: inline-block; vertical-align: middle;
+    background: var(--gold); color: var(--navy-dark);
+    font-size: 11.5px; font-weight: 700;
+    border-radius: 999px; padding: 1px 9px; margin-inline-start: 7px;
+}
