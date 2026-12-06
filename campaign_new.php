@@ -104,8 +104,8 @@ $tickTiktok = $run !== 'meta';
             <legend>Where will the campaign run?</legend>
             <p class="picker-hint">Tick the platform list below: tick <strong>both</strong> to send the campaign to both platforms, or tick <strong>one</strong> to send it to that platform only.</p>
             <div class="platform-picker">
-                <label class="platform-option"><input type="checkbox" name="platforms[]" value="meta" <?= $tickMeta ? 'checked' : '' ?>> <span>Meta<span class="small-en">Facebook + Instagram</span></span></label>
-                <label class="platform-option"><input type="checkbox" name="platforms[]" value="tiktok" <?= $tickTiktok ? 'checked' : '' ?>> <span>TikTok</span></label>
+                <label class="platform-option"><input type="checkbox" name="platforms[]" value="meta" <?= $tickMeta ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/facebook.svg" alt=""> <span>Meta<span class="small-en">Facebook + Instagram</span></span></label>
+                <label class="platform-option"><input type="checkbox" name="platforms[]" value="tiktok" <?= $tickTiktok ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/tiktok.svg" alt=""> <span>TikTok</span></label>
             </div>
         </fieldset>
 

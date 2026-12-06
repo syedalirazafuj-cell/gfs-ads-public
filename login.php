@@ -60,6 +60,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   .brand-name { font-size: 25px; font-weight: 800; color: #12355B; margin-top: 12px; line-height: 1.25; }
   .brand-name .gold { color: #C9A227; }
   .brand-sub { font-size: 13.5px; color: #64707C; margin-top: 2px; }
+  .platform-strip {
+    display: flex; align-items: center; justify-content: center; gap: 18px;
+    background: #F8FAFC; border: 1px solid #DCE2E8; border-radius: 999px;
+    padding: 9px 18px; margin-top: 16px;
+  }
+  .platform-strip img { width: 22px; height: 22px; display: block; }
+  .platform-strip .snap { filter: drop-shadow(0 0 1.5px rgba(0,0,0,.45)); }
+  .platform-strip-note { font-size: 12px; color: #64707C; margin-top: 8px; }
   .gold-line { width: 54px; height: 3px; background: #C9A227; border-radius: 999px; margin: 16px auto 18px; }
   .login-card h1 { font-size: 20px; font-weight: 800; color: #12355B; margin: 0 0 6px; }
   .muted { color: #64707C; font-size: 14px; margin: 0 0 14px; }
@@ -100,6 +108,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <img src="assets/img/logo.png" alt="Global Free Souq" class="login-logo" width="108" height="108" style="width:108px;height:108px">
     <div class="brand-name">Global Free <span class="gold">Souq</span></div>
     <div class="brand-sub">Ads Dashboard — Meta &amp; TikTok</div>
+    <div class="platform-strip">
+      <img src="assets/img/facebook.svg" alt="Meta / Facebook" width="22" height="22">
+      <img src="assets/img/tiktok.svg" alt="TikTok" width="22" height="22">
+      <img src="assets/img/google.svg" alt="Google" width="22" height="22">
+      <img src="assets/img/snapchat.svg" alt="Snapchat" class="snap" width="22" height="22">
+    </div>
+    <div class="platform-strip-note">All your ad platforms — one dashboard</div>
     <div class="gold-line"></div>
     <h1>Log in</h1>
     <p class="muted">Meta and TikTok ads in one place</p>

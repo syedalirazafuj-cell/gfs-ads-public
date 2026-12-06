@@ -100,10 +100,13 @@ require __DIR__ . '/_header.php';
 <?php endif; ?>
 
 <section class="grid grid-2">
-    <?php foreach (['meta' => ['Meta', 'Facebook + Instagram', $metaStatus], 'tiktok' => ['TikTok', '', $tiktokStatus]] as $key => [$label, $sub, $st]): ?>
+    <?php foreach (['meta' => ['Meta', 'Facebook + Instagram', $metaStatus, 'facebook.svg'], 'tiktok' => ['TikTok', '', $tiktokStatus, 'tiktok.svg']] as $key => [$label, $sub, $st, $logoFile]): ?>
     <div class="card platform-card">
         <div class="platform-head">
-            <h2><?= e($label) ?><?php if ($sub): ?> <span class="small-en"><?= e($sub) ?></span><?php endif; ?></h2>
+            <div class="platform-title">
+                <img class="platform-logo" src="assets/img/<?= e($logoFile) ?>" alt="">
+                <h2><?= e($label) ?><?php if ($sub): ?> <span class="small-en"><?= e($sub) ?></span><?php endif; ?></h2>
+            </div>
             <span class="badge <?= $st['connected'] ? 'badge-ok' : 'badge-wait' ?>">
                 <?= $st['connected'] ? 'Connected' : 'Awaiting connection' ?>
             </span>
@@ -130,6 +133,24 @@ require __DIR__ . '/_header.php';
             <p>This platform is fully built into the dashboard. Its figures will appear here, and campaign creation on it will open automatically, as soon as its connection token is added. Nothing is broken — this step is simply waiting on the platform's approval.</p>
         </div>
         <?php endif; ?>
+    </div>
+    <?php endforeach; ?>
+</section>
+
+<section class="grid grid-2">
+    <?php foreach (['google' => ['Google', 'Search · YouTube · Shopping', 'google.svg', ''], 'snapchat' => ['Snapchat', '', 'snapchat.svg', 'snap-logo']] as [$label, $sub, $logoFile, $logoClass]): ?>
+    <div class="card platform-card soon-card">
+        <div class="platform-head">
+            <div class="platform-title">
+                <img class="platform-logo <?= e($logoClass) ?>" src="assets/img/<?= e($logoFile) ?>" alt="">
+                <h2><?= e($label) ?><?php if ($sub): ?> <span class="small-en"><?= e($sub) ?></span><?php endif; ?></h2>
+            </div>
+            <span class="badge badge-wait">Coming soon</span>
+        </div>
+        <div class="pending">
+            <div class="pending-title">Reserved for future campaigns</div>
+            <p>This platform is designed into the dashboard from the start. When we begin advertising on <?= e($label) ?>, its figures and campaign creation will open here, in this same design — nothing will need to be rebuilt.</p>
+        </div>
     </div>
     <?php endforeach; ?>
 </section>
