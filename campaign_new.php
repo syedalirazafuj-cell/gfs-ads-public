@@ -1,12 +1,25 @@
 <?php
 /**
- * New Campaign — one simple brief, prepared PAUSED.
+ * New Campaign — the FULL brief, prepared PAUSED on each chosen platform.
  * MAIN role only (guests never see this page or its controls).
  *
- * Flow: the brief is saved locally (one row per chosen platform). If a
- * platform is connected, its client is asked to create the campaign in
- * PAUSED/DISABLE state and the external ID is stored. Until the token
- * phase, rows land as "awaiting_connection" — which is the truthful state.
+ * The form mirrors what the owner normally picks when he builds a campaign
+ * by hand in Meta Ads Manager / TikTok Ads Manager, with his standing
+ * defaults baked in:
+ *  - Catalogue ads OFF on both platforms (he always removes the catalogue).
+ *  - Meta: GFS pixel (1833176984553381) + Purchase event; budget on the
+ *    AD SET (Advantage campaign budget OFF unless ticked).
+ *  - Campaigns are ALWAYS created PAUSED / DISABLED — never live.
+ *
+ * Flow: the brief is saved locally (one row per chosen platform, all
+ * fields persisted — ad texts/headlines as JSON, everything else in the
+ * settings JSON). If a platform is connected, its client runs the full
+ * build and the returned external IDs + step log are stored with the row.
+ * Until a platform is connected, rows land as "awaiting_connection" —
+ * which is the truthful state.
+ *
+ * NOTE: the campaigns table needs the 2026-12-06 columns for this form —
+ * run sql/migration-2026-12-06-campaign-fields.sql once (see README §7).
  */
 require __DIR__ . '/app_bootstrap.php';
 $user = Auth::requireMain();
@@ -14,67 +27,272 @@ $user = Auth::requireMain();
 $countries = ['SA' => 'Saudi Arabia', 'AE' => 'United Arab Emirates', 'OM' => 'Oman', 'QA' => 'Qatar', 'KW' => 'Kuwait', 'BH' => 'Bahrain'];
 $errors = [];
 $done = null;
+$buildNotes = []; // platform => step-log lines from the platform build
 
 $creatives = [];
 try {
-    $creatives = Database::pdo()->query('SELECT id, title, product FROM creatives ORDER BY created_at DESC')->fetchAll();
+    $creatives = Database::pdo()->query('SELECT id, title, product, file_name FROM creatives ORDER BY created_at DESC')->fetchAll();
 } catch (Throwable $ignored) {
 }
 
+/** Trim a list of posted strings, dropping the empty ones. */
+$cleanList = static function ($v): array {
+    $out = [];
+    foreach ((array)$v as $item) {
+        $item = trim((string)$item);
+        if ($item !== '') $out[] = $item;
+    }
+    return $out;
+};
+/** Posted datetime-local value → 'Y-m-d H:i:s', or null when empty/invalid. */
+$toTimestamp = static function ($v): ?string {
+    $v = trim((string)$v);
+    if ($v === '') return null;
+    $t = strtotime($v);
+    return $t === false ? null : date('Y-m-d H:i:s', $t);
+};
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     Csrf::verify();
-    $product   = trim((string)($_POST['product'] ?? ''));
-    $platforms = $_POST['platforms'] ?? [];
-    $picked    = array_values(array_intersect((array)$_POST['countries'] ?? [], array_keys($countries)));
-    $budget    = (float)($_POST['daily_budget'] ?? 0);
+
+    // ---- Common brief -------------------------------------------------------
+    $product    = trim((string)($_POST['product'] ?? ''));
+    $platforms  = array_values(array_intersect((array)($_POST['platforms'] ?? []), ['meta', 'tiktok']));
+    $picked     = array_values(array_intersect((array)($_POST['countries'] ?? []), array_keys($countries)));
+    $landingUrl = trim((string)($_POST['landing_url'] ?? ''));
+    if ($landingUrl !== '' && !preg_match('#^https?://#i', $landingUrl)) {
+        $landingUrl = 'https://' . $landingUrl;
+    }
     $creativeId = (int)($_POST['creative_id'] ?? 0) ?: null;
 
-    if ($product === '')            $errors[] = 'Please enter the product name.';
-    if (!$platforms)                $errors[] = 'Choose where the campaign will run: Meta, TikTok, or both.';
-    if (!$picked)                   $errors[] = 'Choose at least one country.';
-    if ($budget <= 0)               $errors[] = 'The daily budget must be greater than zero.';
+    // The chosen creative's stored file — the clients upload it themselves.
+    $creativeFile = null;
+    $creativeTitle = '';
+    if ($creativeId !== null) {
+        foreach ($creatives as $cr) {
+            if ((int)$cr['id'] === $creativeId) {
+                $creativeTitle = (string)$cr['title'];
+                $path = GFS_ADS_HOME . '/storage/uploads/' . (string)$cr['file_name'];
+                if (is_file($path)) $creativeFile = $path;
+                break;
+            }
+        }
+    }
+
+    // ---- Meta fields ----------------------------------------------------------
+    $metaBudget    = (float)($_POST['meta_daily_budget'] ?? 0);
+    $metaAgeMin    = (int)($_POST['meta_age_min'] ?? 18);
+    $metaAgeMax    = (int)($_POST['meta_age_max'] ?? 65);
+    $metaGenderRaw = (string)($_POST['meta_gender'] ?? 'all');
+    $metaGender    = in_array($metaGenderRaw, ['all', 'male', 'female'], true) ? $metaGenderRaw : 'all';
+    $metaAdvPl     = !empty($_POST['meta_advantage_placements']);
+    $metaPlFb      = !empty($_POST['meta_placement_facebook']);
+    $metaPlIg      = !empty($_POST['meta_placement_instagram']);
+    $metaCatalogue = !empty($_POST['meta_catalogue_ads']);
+    $metaAcb       = !empty($_POST['meta_advantage_campaign_budget']);
+    $metaBidRaw    = (string)($_POST['meta_bid_strategy'] ?? '');
+    $metaBid       = in_array($metaBidRaw, ['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_COST_CAP'], true) ? $metaBidRaw : 'LOWEST_COST_WITHOUT_CAP';
+    $metaCostGoal  = (float)($_POST['meta_cost_goal'] ?? 0);
+    $metaStart     = $toTimestamp($_POST['meta_start_time'] ?? '');
+    $metaEnd       = $toTimestamp($_POST['meta_end_time'] ?? '');
+    $metaInterestsText = trim((string)($_POST['meta_interests'] ?? ''));
+    $metaInterests = $metaInterestsText === '' ? [] : array_values(array_filter(array_map('trim', explode(',', $metaInterestsText))));
+    $metaTexts     = $cleanList($_POST['meta_ad_texts'] ?? []);
+    $metaHeadlines = $cleanList($_POST['meta_headlines'] ?? []);
+    $metaDesc      = trim((string)($_POST['meta_description'] ?? ''));
+    $metaCtaRaw    = (string)($_POST['meta_cta'] ?? '');
+    $metaCta       = in_array($metaCtaRaw, ['SHOP_NOW', 'ORDER_NOW', 'LEARN_MORE', 'WHATSAPP_MESSAGE'], true) ? $metaCtaRaw : 'SHOP_NOW';
+
+    // ---- TikTok fields ----------------------------------------------------------
+    $ttBudget    = (float)($_POST['tiktok_daily_budget'] ?? 0);
+    $ttAgeAll    = ['AGE_18_24', 'AGE_25_34', 'AGE_35_44', 'AGE_45_54', 'AGE_55_100'];
+    $ttAges      = array_values(array_intersect((array)($_POST['tiktok_age_groups'] ?? []), $ttAgeAll));
+    $ttGenderRaw = (string)($_POST['tiktok_gender'] ?? 'all');
+    $ttGender    = in_array($ttGenderRaw, ['all', 'male', 'female'], true) ? $ttGenderRaw : 'all';
+    $ttCatalogue = !empty($_POST['tiktok_catalogue_ads']);
+    $ttBidRaw    = (string)($_POST['tiktok_bid_type'] ?? '');
+    $ttBid       = in_array($ttBidRaw, ['BID_TYPE_NO_BID', 'BID_TYPE_CUSTOM'], true) ? $ttBidRaw : 'BID_TYPE_NO_BID';
+    $ttBidPrice  = (float)($_POST['tiktok_bid_price'] ?? 0);
+    $ttStart     = $toTimestamp($_POST['tiktok_start_time'] ?? '');
+    $ttEnd       = $toTimestamp($_POST['tiktok_end_time'] ?? '');
+    $ttInterestNote = trim((string)($_POST['tiktok_interest_note'] ?? ''));
+    $ttText      = trim((string)($_POST['tiktok_ad_text'] ?? ''));
+    if (mb_strlen($ttText) > 100) $ttText = mb_substr($ttText, 0, 100); // TikTok ad text limit
+    $ttCtaRaw    = (string)($_POST['tiktok_cta'] ?? '');
+    $ttCta       = in_array($ttCtaRaw, ['SHOP_NOW', 'ORDER_NOW'], true) ? $ttCtaRaw : 'SHOP_NOW';
+
+    // ---- Validation --------------------------------------------------------------
+    if ($product === '')  $errors[] = 'Please enter the product name.';
+    if (!$platforms)      $errors[] = 'Choose where the campaign will run: Meta, TikTok, or both.';
+    if (!$picked)         $errors[] = 'Choose at least one country.';
+    if ($landingUrl === '') $errors[] = 'Please enter the landing page URL — the product page the ad sends people to.';
+    if (in_array('meta', $platforms, true)) {
+        if ($metaBudget <= 0) $errors[] = 'Meta: the daily budget must be greater than zero.';
+        if ($metaAgeMin < 13 || $metaAgeMax > 65 || $metaAgeMin > $metaAgeMax) {
+            $errors[] = 'Meta: check the age range (minimum 13, maximum 65, and the minimum must not be above the maximum).';
+        }
+        if ($metaStart !== null && $metaEnd !== null && $metaEnd <= $metaStart) {
+            $errors[] = 'Meta: the end time must be after the start time.';
+        }
+    }
+    if (in_array('tiktok', $platforms, true)) {
+        if ($ttBudget <= 0) $errors[] = 'TikTok: the daily budget must be greater than zero.';
+        if (!$ttAges)        $errors[] = 'TikTok: choose at least one age group.';
+        if ($ttStart !== null && $ttEnd !== null && $ttEnd <= $ttStart) {
+            $errors[] = 'TikTok: the end time must be after the start time.';
+        }
+    }
 
     if (!$errors) {
         $pdo = Database::pdo();
         $made = [];
         foreach ($platforms as $platform) {
-            if (!in_array($platform, ['meta', 'tiktok'], true)) continue;
             $currency = $platform === 'meta' ? 'SAR' : 'QAR';
             $name = $product . ' — ' . ucfirst($platform) . ' — ' . date('M Y');
             $status = 'awaiting_connection';
             $externalId = null;
 
-            // If the platform is live, create PAUSED/DISABLED there now.
-            $client = $platform === 'meta' ? new MetaAdsClient() : new TikTokAdsClient();
-            if ($client->isConfigured()) {
+            if ($platform === 'meta') {
+                $budget = $metaBudget;
+                $settings = [
+                    'landing_url' => $landingUrl,
+                    'budget_level' => $metaAcb ? 'campaign' : 'adset',
+                    'bid_strategy' => $metaBid,
+                    'cost_goal' => $metaCostGoal > 0 ? $metaCostGoal : null,
+                    'age_min' => $metaAgeMin,
+                    'age_max' => $metaAgeMax,
+                    'gender' => $metaGender,
+                    'advantage_placements' => $metaAdvPl,
+                    'placements' => ['facebook' => $metaPlFb, 'instagram' => $metaPlIg],
+                    'catalogue_ads' => $metaCatalogue,
+                    'pixel_id' => '1833176984553381',
+                    'event' => 'PURCHASE',
+                    'start_time' => $metaStart,
+                    'end_time' => $metaEnd,
+                    'interests_text' => $metaInterestsText,
+                    'step_log' => [],
+                ];
                 $brief = [
                     'name' => $name,
-                    'daily_budget' => $budget,
-                    'daily_budget_minor' => (int)round($budget * 100),
+                    'product' => $product,
                     'countries' => $picked,
+                    'landing_url' => $landingUrl,
+                    'daily_budget' => $metaBudget,
+                    'daily_budget_minor' => (int)round($metaBudget * 100),
+                    'budget_level' => $metaAcb ? 'campaign' : 'adset',
+                    'bid_strategy' => $metaBid,
+                    'cost_goal_minor' => $metaCostGoal > 0 ? (int)round($metaCostGoal * 100) : null,
+                    'age_min' => $metaAgeMin,
+                    'age_max' => $metaAgeMax,
+                    'gender' => $metaGender,
+                    'advantage_placements' => $metaAdvPl,
+                    'placements' => ['facebook' => $metaPlFb, 'instagram' => $metaPlIg],
+                    'catalogue_ads' => $metaCatalogue,
+                    'ad_texts' => $metaTexts,
+                    'headlines' => $metaHeadlines,
+                    'description' => $metaDesc,
+                    'cta' => $metaCta,
+                    'start_time' => $metaStart,
+                    'end_time' => $metaEnd,
+                    'interests' => $metaInterests,
                     'creative_id' => $creativeId,
+                    'creative_file' => $creativeFile,
+                    'creative_title' => $creativeTitle,
                 ];
+                $client = new MetaAdsClient();
+                $adTextsJson = $metaTexts ? json_encode($metaTexts) : null;
+                $headlinesJson = $metaHeadlines ? json_encode($metaHeadlines) : null;
+                $descVal = $metaDesc !== '' ? $metaDesc : null;
+                $ctaVal = $metaCta;
+            } else {
+                $budget = $ttBudget;
+                $settings = [
+                    'landing_url' => $landingUrl,
+                    'age_groups' => $ttAges,
+                    'gender' => $ttGender,
+                    'placements' => ['PLACEMENT_TIKTOK'],
+                    'search_results' => true,
+                    'catalogue_ads' => $ttCatalogue,
+                    'bid_type' => $ttBid,
+                    'bid_price' => $ttBidPrice > 0 ? $ttBidPrice : null,
+                    'start_time' => $ttStart,
+                    'end_time' => $ttEnd,
+                    'interest_note' => $ttInterestNote,
+                    'identity' => '@globalfreesouq',
+                    'step_log' => [],
+                ];
+                $brief = [
+                    'name' => $name,
+                    'product' => $product,
+                    'countries' => $picked,
+                    'landing_url' => $landingUrl,
+                    'daily_budget' => $ttBudget,
+                    'age_groups' => $ttAges,
+                    'gender_api' => $ttGender === 'male' ? 'GENDER_MALE' : ($ttGender === 'female' ? 'GENDER_FEMALE' : 'GENDER_UNLIMITED'),
+                    'bid_type' => $ttBid,
+                    'bid_price' => $ttBidPrice > 0 ? $ttBidPrice : null,
+                    'start_time' => $ttStart,
+                    'end_time' => $ttEnd,
+                    'ad_text' => $ttText,
+                    'cta' => $ttCta,
+                    'catalogue_ads' => $ttCatalogue,
+                    'creative_id' => $creativeId,
+                    'creative_file' => $creativeFile,
+                    'creative_title' => $creativeTitle,
+                ];
+                $client = new TikTokAdsClient();
+                $adTextsJson = $ttText !== '' ? json_encode([$ttText]) : null;
+                $headlinesJson = null;
+                $descVal = null;
+                $ctaVal = $ttCta;
+            }
+
+            // If the platform is live, run the FULL build there now —
+            // every object is created PAUSED / DISABLED, never live.
+            if ($client->isConfigured()) {
                 $res = $client->createCampaignDisabled($brief);
+                $settings['step_log'] = $res['data']['step_log'] ?? [];
+                if ($settings['step_log']) {
+                    $buildNotes[$platform] = $settings['step_log'];
+                }
+                if (!empty($res['data']) && is_array($res['data'])) {
+                    $settings['external'] = array_filter([
+                        'campaign_id' => $res['data']['campaign_id'] ?? null,
+                        'adset_id'    => $res['data']['adset_id'] ?? null,
+                        'adgroup_id'  => $res['data']['adgroup_id'] ?? null,
+                        'creative_id' => $res['data']['creative_id'] ?? null,
+                        'ad_id'       => $res['data']['ad_id'] ?? null,
+                    ]);
+                }
                 if ($res['ok']) {
                     $status = 'paused';
-                    $externalId = $res['data']['id'] ?? ($res['data']['campaign_id'] ?? null);
+                    $externalId = $res['data']['campaign_id'] ?? ($res['data']['id'] ?? null);
                 } else {
                     $status = 'error';
                 }
             }
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO campaigns (platform, external_id, name, product, countries, daily_budget, currency, status, creative_id, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            );
-            $stmt->execute([
-                $platform, $externalId, $name, $product,
-                implode(',', $picked), $budget, $currency, $status,
-                $creativeId, (int)$user['id'],
-            ]);
-            $made[] = ucfirst($platform) . ': ' . $status;
+            try {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO campaigns (platform, external_id, name, product, countries, daily_budget, currency, status, creative_id, created_by, landing_url, ad_texts, headlines, ad_description, cta, settings)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                );
+                $stmt->execute([
+                    $platform, $externalId, $name, $product,
+                    implode(',', $picked), $budget, $currency, $status,
+                    $creativeId, (int)$user['id'],
+                    $landingUrl, $adTextsJson, $headlinesJson, $descVal, $ctaVal,
+                    json_encode($settings),
+                ]);
+                $made[] = ucfirst($platform) . ': ' . $status;
+            } catch (Throwable $ex) {
+                $errors[] = 'Saving the ' . ucfirst($platform) . ' brief failed. If this keeps happening, run sql/migration-2026-12-06-campaign-fields.sql once in phpMyAdmin, then try again.';
+                $made[] = ucfirst($platform) . ': save failed';
+            }
         }
-        $done = 'Campaign brief saved — ' . implode(' · ', $made) . '. Nothing is live: campaigns are always created paused and only launch after the owner\'s approval.';
+        if ($made) {
+            $done = 'Campaign brief saved — ' . implode(' · ', $made) . '. Nothing is live: campaigns are always created paused and only launch after the owner\'s approval.';
+        }
     }
 }
 
@@ -89,10 +307,21 @@ $tickTiktok = $run !== 'meta';
 ?>
 <section class="card">
     <h1>New Campaign</h1>
-    <p class="muted">One simple form. The campaign is prepared <strong>paused</strong> — it never starts by itself.</p>
+    <p class="muted">One form, both platforms — with the same choices you normally make in Ads Manager. The campaign is prepared <strong>paused</strong> — it never starts by itself.</p>
 
     <?php foreach ($errors as $err): ?><div class="alert"><?= e($err) ?></div><?php endforeach; ?>
     <?php if ($done): ?><div class="ok"><?= e($done) ?></div><?php endif; ?>
+    <?php if ($done && $buildNotes): ?>
+    <div class="notes">
+        <strong>Build notes — what was created on each platform</strong>
+        <?php foreach ($buildNotes as $bp => $lines): ?>
+        <p class="muted"><?= e(ucfirst($bp)) ?></p>
+        <ul>
+            <?php foreach ($lines as $ln): ?><li><?= e($ln) ?></li><?php endforeach; ?>
+        </ul>
+        <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
 
     <form method="post" action="campaign_new.php">
         <?= Csrf::field() ?>
@@ -116,8 +345,8 @@ $tickTiktok = $run !== 'meta';
             <?php endforeach; ?>
         </fieldset>
 
-        <label>Daily budget (per platform — Meta in Saudi Riyal, TikTok in Qatari Riyal)
-            <input type="number" name="daily_budget" min="1" step="0.01" required placeholder="e.g. 80">
+        <label>Landing page URL — the product page the ad sends people to
+            <input type="url" name="landing_url" value="https://globalfreesouq.com/products/" placeholder="https://globalfreesouq.com/products/…">
         </label>
 
         <label>Video (from the Creative Library)
@@ -129,6 +358,188 @@ $tickTiktok = $run !== 'meta';
             </select>
         </label>
         <p class="muted">Need to add a video first? Open the <a href="creatives.php">Creative Library</a> and upload it there — one upload can be used on both platforms.</p>
+
+        <fieldset>
+            <legend><img class="picker-logo" src="assets/img/facebook.svg" alt=""> Meta — Facebook + Instagram</legend>
+
+            <label>Daily budget (SAR)
+                <input type="number" name="meta_daily_budget" min="1" step="0.01" placeholder="e.g. 80">
+            </label>
+            <p class="picker-hint">The budget sits on the <strong>ad set</strong>, exactly like your Ads Manager campaigns.</p>
+            <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
+            <p class="picker-hint">Leave unticked: the budget stays on the ad set (your normal setup).</p>
+
+            <div class="form-row">
+                <label>Age from
+                    <input type="number" name="meta_age_min" min="13" max="65" value="18">
+                </label>
+                <label>Age to (65 = 65+)
+                    <input type="number" name="meta_age_max" min="13" max="65" value="65">
+                </label>
+            </div>
+
+            <label>Gender
+                <select name="meta_gender">
+                    <option value="all" selected>All</option>
+                    <option value="male">Men</option>
+                    <option value="female">Women</option>
+                </select>
+            </label>
+
+            <fieldset>
+                <legend>Placements</legend>
+                <label class="check"><input type="checkbox" name="meta_advantage_placements" value="1" checked> Advantage+ placements</label>
+                <p class="picker-hint">Untick Advantage+ to choose the placements yourself:</p>
+                <label class="check"><input type="checkbox" name="meta_placement_facebook" value="1" checked> Facebook</label>
+                <label class="check"><input type="checkbox" name="meta_placement_instagram" value="1" checked> Instagram</label>
+            </fieldset>
+
+            <div class="switch-row">
+                <span class="switch-label">Catalogue ads — OFF (build without catalogue)</span>
+                <label class="switch"><input type="checkbox" name="meta_catalogue_ads" value="1"><span class="slider"></span></label>
+            </div>
+            <p class="picker-hint">You always remove the catalogue when you build by hand — this stays OFF unless you switch it on here.</p>
+
+            <p class="fixed-line">Pixel: <strong>GFS (1833176984553381)</strong> · Optimisation event: <strong>Purchase</strong> — fixed for every campaign.</p>
+
+            <label>Bid strategy
+                <select name="meta_bid_strategy">
+                    <option value="LOWEST_COST_WITHOUT_CAP" selected>Lowest cost (no cap) — your default</option>
+                    <option value="LOWEST_COST_WITH_COST_CAP">Cost per result goal</option>
+                </select>
+            </label>
+            <label>Cost goal (SAR per result — only with “Cost per result goal”, optional)
+                <input type="number" name="meta_cost_goal" min="0" step="0.01" placeholder="e.g. 30">
+            </label>
+
+            <div class="form-row">
+                <label>Start (optional)
+                    <input type="datetime-local" name="meta_start_time">
+                </label>
+                <label>End (optional)
+                    <input type="datetime-local" name="meta_end_time">
+                </label>
+            </div>
+
+            <label>Detailed targeting — interests (optional, comma-separated)
+                <input type="text" name="meta_interests" placeholder="e.g. Skin care, Beauty, Herbal tea">
+            </label>
+            <p class="picker-hint">Names are matched to Meta interest IDs at build time; any name that cannot be matched is saved as text with the campaign instead of failing the build.</p>
+
+            <label>Primary text 1 (the ad uses this one)
+                <input type="text" name="meta_ad_texts[]" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
+            </label>
+            <label>Primary text 2 (optional)
+                <input type="text" name="meta_ad_texts[]">
+            </label>
+            <label>Primary text 3 (optional)
+                <input type="text" name="meta_ad_texts[]">
+            </label>
+            <label>Primary text 4 (optional)
+                <input type="text" name="meta_ad_texts[]">
+            </label>
+            <label>Primary text 5 (optional)
+                <input type="text" name="meta_ad_texts[]">
+            </label>
+
+            <label>Headline 1 (the ad uses this one)
+                <input type="text" name="meta_headlines[]" placeholder="e.g. توصيل مجاني — الدفع عند الاستلام">
+            </label>
+            <label>Headline 2 (optional)
+                <input type="text" name="meta_headlines[]">
+            </label>
+            <label>Headline 3 (optional)
+                <input type="text" name="meta_headlines[]">
+            </label>
+            <label>Headline 4 (optional)
+                <input type="text" name="meta_headlines[]">
+            </label>
+            <label>Headline 5 (optional)
+                <input type="text" name="meta_headlines[]">
+            </label>
+
+            <label>Description (optional)
+                <input type="text" name="meta_description" placeholder="Shown under the headline on some placements">
+            </label>
+
+            <label>Call to action button
+                <select name="meta_cta">
+                    <option value="SHOP_NOW" selected>Shop now</option>
+                    <option value="ORDER_NOW">Order now</option>
+                    <option value="LEARN_MORE">Learn more</option>
+                    <option value="WHATSAPP_MESSAGE">Send WhatsApp message</option>
+                </select>
+            </label>
+        </fieldset>
+
+        <fieldset>
+            <legend><img class="picker-logo" src="assets/img/tiktok.svg" alt=""> TikTok</legend>
+
+            <label>Daily budget (QAR)
+                <input type="number" name="tiktok_daily_budget" min="1" step="0.01" placeholder="e.g. 80">
+            </label>
+
+            <fieldset>
+                <legend>Age groups</legend>
+                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_18_24" checked> 18–24</label>
+                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_25_34" checked> 25–34</label>
+                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_35_44" checked> 35–44</label>
+                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_45_54" checked> 45–54</label>
+                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_55_100" checked> 55+</label>
+            </fieldset>
+
+            <label>Gender
+                <select name="tiktok_gender">
+                    <option value="all" selected>All</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                </select>
+            </label>
+
+            <p class="fixed-line">Placements: <strong>TikTok + search results</strong> — fixed. · Identity: <strong>@globalfreesouq</strong> (ads only) — fixed.</p>
+
+            <div class="switch-row">
+                <span class="switch-label">Catalogue ads — OFF (build without catalogue)</span>
+                <label class="switch"><input type="checkbox" name="tiktok_catalogue_ads" value="1"><span class="slider"></span></label>
+            </div>
+            <p class="picker-hint">Stays OFF unless you switch it on here — the same rule as Meta.</p>
+
+            <label>Bid strategy
+                <select name="tiktok_bid_type">
+                    <option value="BID_TYPE_NO_BID" selected>Maximum results — your default</option>
+                    <option value="BID_TYPE_CUSTOM">Lowest cost (with a bid)</option>
+                </select>
+            </label>
+            <label>Bid (QAR — only with “Lowest cost”, optional)
+                <input type="number" name="tiktok_bid_price" min="0" step="0.01" placeholder="e.g. 5">
+            </label>
+
+            <div class="form-row">
+                <label>Start (optional)
+                    <input type="datetime-local" name="tiktok_start_time">
+                </label>
+                <label>End (optional)
+                    <input type="datetime-local" name="tiktok_end_time">
+                </label>
+            </div>
+
+            <label>Interest categories — note (optional)
+                <input type="text" name="tiktok_interest_note" placeholder="e.g. Beauty & personal care">
+            </label>
+            <p class="picker-hint">Saved with the campaign record as a note for now.</p>
+
+            <label>Ad text
+                <input type="text" name="tiktok_ad_text" maxlength="100" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
+            </label>
+            <p class="picker-hint">Up to 100 characters — TikTok shows one ad text.</p>
+
+            <label>Call to action button
+                <select name="tiktok_cta">
+                    <option value="SHOP_NOW" selected>Shop now</option>
+                    <option value="ORDER_NOW">Order now</option>
+                </select>
+            </label>
+        </fieldset>
 
         <button type="submit" class="btn btn-gold wide">Prepare campaign (paused)</button>
     </form>
