@@ -10,7 +10,7 @@ $user = $user ?? Auth::user();
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= e($pageTitle ?? 'Dashboard') ?> · Global Free Souq</title>
-<link rel="stylesheet" href="assets/css/style.css?v=3">
+<link rel="stylesheet" href="assets/css/style.css?v=5">
 <style>
   /* Critical guards: even if the stylesheet is cached or blocked, the
      header and logo can never render at natural (huge) size. */
@@ -18,6 +18,9 @@ $user = $user ?? Auth::user();
   .topbar { background: #12355B; border-bottom: 3px solid #C9A227; }
   .logo { width: 62px; height: 62px; border-radius: 50%; object-fit: contain; background: #fff; }
   img { max-width: 100%; }
+</style>
+<style>
+<?php readfile(__DIR__ . '/assets/css/style.css'); ?>
 </style>
 </head>
 <body>

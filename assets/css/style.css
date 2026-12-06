@@ -228,3 +228,21 @@ label.check input { accent-color: var(--navy); width: 16px; height: 16px; }
     font-size: 13px; padding: 18px 14px 26px;
 }
 .footer .gold-line { width: 54px; height: 3px; background: var(--gold); border-radius: 999px; margin: 0 auto 10px; }
+
+/* ---------- Create-campaign panel (dashboard home) ---------- */
+.create-panel { border: 1.5px solid var(--gold); background: linear-gradient(180deg, #FFFDF4, #FFFFFF 65%); }
+.create-choices { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.create-choices .btn { flex: 1 1 180px; }
+
+/* ---------- Platform picker (New Campaign form) ---------- */
+.platform-picker { display: grid; gap: 10px; margin: 4px 0 6px; }
+@media (min-width: 640px) { .platform-picker { grid-template-columns: 1fr 1fr; } }
+label.platform-option {
+    display: flex; align-items: center; gap: 12px;
+    margin: 0; padding: 14px 16px; cursor: pointer;
+    background: #F8FAFC; border: 1.5px solid var(--border); border-radius: var(--radius-soft);
+    font-size: 15.5px; font-weight: 700; color: var(--navy);
+}
+label.platform-option input { width: 21px; height: 21px; accent-color: var(--navy); flex: none; }
+label.platform-option .small-en { display: block; margin-top: 1px; }
+.picker-hint { font-size: 13.5px; color: var(--muted); margin: 2px 0 10px; }

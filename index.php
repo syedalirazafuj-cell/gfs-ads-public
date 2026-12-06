@@ -87,6 +87,18 @@ require __DIR__ . '/_header.php';
 <div class="alert">The database is not set up yet. Import <code>sql/schema.sql</code> and fill in <code>private/config.php</code> (see README.md).</div>
 <?php endif; ?>
 
+<?php if ($user['role'] === 'main'): ?>
+<section class="card create-panel">
+    <h2>Create a campaign</h2>
+    <p class="muted">Choose where it will run. Every campaign is prepared <strong>paused</strong> and launches only after your approval.</p>
+    <div class="create-choices">
+        <a class="btn btn-gold" href="campaign_new.php?run=both">Both platforms — Meta + TikTok</a>
+        <a class="btn btn-navy" href="campaign_new.php?run=meta">Meta only</a>
+        <a class="btn btn-navy" href="campaign_new.php?run=tiktok">TikTok only</a>
+    </div>
+</section>
+<?php endif; ?>
+
 <section class="grid grid-2">
     <?php foreach (['meta' => ['Meta', 'Facebook + Instagram', $metaStatus], 'tiktok' => ['TikTok', '', $tiktokStatus]] as $key => [$label, $sub, $st]): ?>
     <div class="card platform-card">
@@ -204,7 +216,7 @@ require __DIR__ . '/_header.php';
             <td><?= e($c['countries']) ?></td>
             <td><?= money((float)$c['daily_budget']) ?> <?= e($c['currency']) ?></td>
             <td><?= e($c['creative_title'] ?? '—') ?></td>
-            <td><?= e($c['status']) ?></td>
+            <td><?php if ($c['status'] === 'awaiting_connection'): ?><span class="badge badge-wait">Awaiting connection</span><?php elseif ($c['status'] === 'paused'): ?><span class="badge badge-ok">Paused — ready</span><?php else: ?><span class="badge badge-wait"><?= e($c['status']) ?></span><?php endif; ?></td>
         </tr>
         <?php endforeach; ?>
     </table>

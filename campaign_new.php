@@ -80,6 +80,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $pageTitle = 'New Campaign';
 require __DIR__ . '/_header.php';
+
+// Platform pre-selection from the dashboard's create panel:
+// ?run=both (default) ticks both platforms, ?run=meta / ?run=tiktok tick one.
+$run = (string)($_GET['run'] ?? 'both');
+$tickMeta   = $run !== 'tiktok';
+$tickTiktok = $run !== 'meta';
 ?>
 <section class="card">
     <h1>New Campaign</h1>
@@ -96,8 +102,11 @@ require __DIR__ . '/_header.php';
 
         <fieldset>
             <legend>Where will the campaign run?</legend>
-            <label class="check"><input type="checkbox" name="platforms[]" value="meta" checked> Meta <span class="small-en">Facebook + Instagram</span></label>
-            <label class="check"><input type="checkbox" name="platforms[]" value="tiktok" checked> TikTok</label>
+            <p class="picker-hint">Tick the platform list below: tick <strong>both</strong> to send the campaign to both platforms, or tick <strong>one</strong> to send it to that platform only.</p>
+            <div class="platform-picker">
+                <label class="platform-option"><input type="checkbox" name="platforms[]" value="meta" <?= $tickMeta ? 'checked' : '' ?>> <span>Meta<span class="small-en">Facebook + Instagram</span></span></label>
+                <label class="platform-option"><input type="checkbox" name="platforms[]" value="tiktok" <?= $tickTiktok ? 'checked' : '' ?>> <span>TikTok</span></label>
+            </div>
         </fieldset>
 
         <fieldset>
