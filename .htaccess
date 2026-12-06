@@ -1,0 +1,35 @@
+# Global Free Souq — Ads Dashboard (public web root)
+
+Options -Indexes
+DirectoryIndex index.php
+
+# Internal include files are not pages — block direct access.
+<FilesMatch "^(_|app_bootstrap\.php)">
+    Require all denied
+</FilesMatch>
+
+# Never serve config, SQL, or code files from the web root.
+<FilesMatch "\.(sql|md|example|bak|ini|log)$">
+    Require all denied
+</FilesMatch>
+
+# Security headers (also sent from PHP as a fallback).
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "DENY"
+    Header set Referrer-Policy "no-referrer"
+    Header set Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
+    # HSTS — only over HTTPS responses.
+    Header set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=HTTPS
+</IfModule>
+
+# HTTPS only: the whole app assumes HTTPS. Enable the free SSL in hPanel
+# FIRST, then this redirect sends every http:// visit to https://.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} off
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+php_flag display_errors Off
+php_flag log_errors On
