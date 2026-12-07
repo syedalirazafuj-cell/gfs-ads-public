@@ -349,3 +349,40 @@ table.mini tr.today-row td { background: var(--wait-bg); }
     font-size: 11.5px; font-weight: 700;
     border-radius: 999px; padding: 1px 9px; margin-inline-start: 7px;
 }
+
+/* ---------- Creative Library cards & campaign creative picker ---------- */
+.creative-grid { display: grid; gap: 16px; margin-top: 6px; }
+@media (min-width: 640px) { .creative-grid { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 980px) { .creative-grid { grid-template-columns: 1fr 1fr 1fr; } }
+.creative-card {
+    display: block; margin: 0;
+    font-weight: 400; color: var(--text);
+    background: #fff; border: 1.5px solid var(--border);
+    border-radius: var(--radius-soft); overflow: hidden;
+}
+.creative-card video {
+    display: block; width: 100%; max-height: 320px;
+    background: var(--navy-dark); object-fit: contain;
+}
+.creative-meta { display: block; padding: 10px 14px 12px; }
+.creative-meta .muted { display: block; }
+.creative-title { display: block; font-weight: 700; color: var(--navy); font-size: 15px; margin-bottom: 2px; }
+/* Campaign picker: the whole card is the label for its radio */
+.picker-card { cursor: pointer; }
+.picker-card:has(input[type="radio"]:checked) { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.picker-pick {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 14px; border-top: 1px solid var(--border);
+    font-weight: 700; color: var(--navy); font-size: 14.5px; background: #F8FAFC;
+}
+.picker-pick input { width: 18px; height: 18px; accent-color: var(--navy); flex: none; }
+.picker-modes { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.picker-none { margin-bottom: 10px; }
+/* Library product filter pills (GET links) */
+.filter-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.filter-pills a {
+    padding: 7px 14px; border-radius: 999px; text-decoration: none;
+    background: #F8FAFC; border: 1px solid var(--border);
+    font-size: 14px; font-weight: 600; color: var(--text);
+}
+.filter-pills a.on { background: var(--navy); color: #fff; border-color: var(--navy); }

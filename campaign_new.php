@@ -31,7 +31,22 @@ $buildNotes = []; // platform => step-log lines from the platform build
 
 $creatives = [];
 try {
-    $creatives = Database::pdo()->query('SELECT id, title, product, file_name FROM creatives ORDER BY created_at DESC')->fetchAll();
+    $creatives = Database::pdo()->query('SELECT id, title, product, file_name, size_bytes FROM creatives ORDER BY created_at DESC')->fetchAll();
+} catch (Throwable $ignored) {
+}
+
+// Known product names (from the library and past campaigns) — used for the
+// Product field's suggestion list and to filter the creative picker, so the
+// owner picks the exact spelling a creative was filed under.
+$knownProducts = [];
+try {
+    $knownProducts = Database::pdo()->query(
+        "SELECT product FROM (
+             SELECT DISTINCT product FROM creatives
+             UNION
+             SELECT DISTINCT product FROM campaigns
+         ) t WHERE product <> '' ORDER BY product"
+    )->fetchAll(PDO::FETCH_COLUMN);
 } catch (Throwable $ignored) {
 }
 
@@ -326,7 +341,12 @@ $tickTiktok = $run !== 'meta';
     <form method="post" action="campaign_new.php">
         <?= Csrf::field() ?>
         <label>Product
-            <input type="text" name="product" required placeholder="e.g. Ginseng Five Treasure Tea">
+            <input type="text" name="product" id="campaign-product" required list="product-list" placeholder="e.g. Ginseng Five Treasure Tea">
+            <datalist id="product-list">
+                <?php foreach ($knownProducts as $kp): ?>
+                <option value="<?= e($kp) ?>"></option>
+                <?php endforeach; ?>
+            </datalist>
         </label>
 
         <fieldset>
@@ -349,14 +369,35 @@ $tickTiktok = $run !== 'meta';
             <input type="url" name="landing_url" value="https://globalfreesouq.com/products/" placeholder="https://globalfreesouq.com/products/…">
         </label>
 
-        <label>Video (from the Creative Library)
-            <select name="creative_id">
-                <option value="0">— choose later —</option>
-                <?php foreach ($creatives as $cr): ?>
-                <option value="<?= (int)$cr['id'] ?>"><?= e($cr['title']) ?><?= $cr['product'] ? ' · ' . e($cr['product']) : '' ?></option>
-                <?php endforeach; ?>
-            </select>
-        </label>
+        <fieldset>
+            <legend>Video (from the Creative Library)</legend>
+            <p class="picker-hint">Pick the product above and this list shows that product's videos — press play on any video to watch it here before you choose it.</p>
+            <div class="picker-modes">
+                <label class="check"><input type="radio" name="creative_filter" value="product" checked> This product</label>
+                <label class="check"><input type="radio" name="creative_filter" value="all"> All products</label>
+                <label class="check"><input type="radio" name="creative_filter" value="unassigned"> Unassigned</label>
+            </div>
+            <p class="picker-hint" id="creative-filter-hint">Showing all videos in the library.</p>
+            <div id="creative-picker">
+                <label class="check picker-none"><input type="radio" name="creative_id" value="0" checked> — choose later —</label>
+                <?php if (!$creatives): ?>
+                <p class="muted">The library is empty for now — upload a video in the Creative Library first.</p>
+                <?php else: ?>
+                <div class="creative-grid">
+                    <?php foreach ($creatives as $cr): ?>
+                    <label class="creative-card picker-card" data-product="<?= e($cr['product']) ?>">
+                        <video controls preload="none" playsinline src="creative_media.php?id=<?= (int)$cr['id'] ?>"></video>
+                        <span class="creative-meta">
+                            <span class="creative-title"><?= e($cr['title']) ?></span>
+                            <span class="muted"><?= $cr['product'] !== '' ? e($cr['product']) : 'No product assigned' ?> · <?= number_format(((int)$cr['size_bytes']) / 1048576, 1) ?> MB</span>
+                        </span>
+                        <span class="picker-pick"><input type="radio" name="creative_id" value="<?= (int)$cr['id'] ?>"> Use this video</span>
+                    </label>
+                    <?php endforeach; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+        </fieldset>
         <p class="muted">Need to add a video first? Open the <a href="creatives.php">Creative Library</a> and upload it there — one upload can be used on both platforms.</p>
 
         <fieldset>
@@ -544,4 +585,5 @@ $tickTiktok = $run !== 'meta';
         <button type="submit" class="btn btn-gold wide">Prepare campaign (paused)</button>
     </form>
 </section>
+<script src="assets/js/creative_picker.js" defer></script>
 <?php require __DIR__ . '/_footer.php'; ?>
