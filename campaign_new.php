@@ -20,6 +20,15 @@
  *
  * NOTE: the campaigns table needs the 2026-12-06 columns for this form —
  * run sql/migration-2026-12-06-campaign-fields.sql once (see README §7).
+ *
+ * AUTO mode (Dec 2026): the Fill mode toggle at the top switches between
+ * Manual (this form exactly as it has always been) and Auto, where picking
+ * a product fills the whole form from its saved profile
+ * (product_profiles, edited on profiles.php; data via profile_api.php +
+ * assets/js/auto_fill.js). Auto only FILLS — every field stays editable,
+ * the form is never auto-submitted, and campaigns are still created
+ * PAUSED by the unchanged submit path below. If the profiles table is
+ * missing, Auto reports "setup pending" and Manual is unaffected.
  */
 require __DIR__ . '/app_bootstrap.php';
 $user = Auth::requireMain();
@@ -50,6 +59,20 @@ try {
 } catch (Throwable $ignored) {
 }
 
+// Auto-fill profiles (the product_profiles table — see
+// sql/migration-2026-12-07-product-profiles.sql). If the table does not
+// exist yet, Auto mode simply reports "setup pending" and Manual mode is
+// completely unaffected. Profile product names join the suggestion list
+// so the owner can pick the exact spelling Auto mode will look up.
+$profilesReady = false;
+try {
+    $profileProducts = Database::pdo()->query('SELECT product FROM product_profiles ORDER BY product')->fetchAll(PDO::FETCH_COLUMN);
+    $profilesReady = true;
+    $knownProducts = array_values(array_unique(array_merge($knownProducts, $profileProducts)));
+    sort($knownProducts);
+} catch (Throwable $ignored) {
+}
+
 /** Trim a list of posted strings, dropping the empty ones. */
 $cleanList = static function ($v): array {
     $out = [];
@@ -72,6 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---- Common brief -------------------------------------------------------
     $product    = trim((string)($_POST['product'] ?? ''));
+    $baseName   = trim((string)($_POST['campaign_name'] ?? '')); // optional — Auto mode generates it
     $platforms  = array_values(array_intersect((array)($_POST['platforms'] ?? []), ['meta', 'tiktok']));
     $picked     = array_values(array_intersect((array)($_POST['countries'] ?? []), array_keys($countries)));
     $landingUrl = trim((string)($_POST['landing_url'] ?? ''));
@@ -163,7 +187,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $made = [];
         foreach ($platforms as $platform) {
             $currency = $platform === 'meta' ? 'SAR' : 'QAR';
-            $name = $product . ' — ' . ucfirst($platform) . ' — ' . date('M Y');
+            // Campaign name: an owner-typed / Auto-generated name wins.
+            // With both platforms ticked, the generated "Meta + TikTok"
+            // segment becomes the row's own platform; any other name gets
+            // the platform appended so the two rows stay distinguishable.
+            // No name given → the long-standing generated name, unchanged.
+            if ($baseName !== '') {
+                if (count($platforms) > 1) {
+                    $name = strpos($baseName, 'Meta + TikTok') !== false
+                        ? str_replace('Meta + TikTok', ucfirst($platform), $baseName)
+                        : $baseName . ' — ' . ucfirst($platform);
+                } else {
+                    $name = str_replace('Meta + TikTok', ucfirst($platform), $baseName);
+                }
+            } else {
+                $name = $product . ' — ' . ucfirst($platform) . ' — ' . date('M Y');
+            }
             $status = 'awaiting_connection';
             $externalId = null;
 
@@ -340,6 +379,15 @@ $tickTiktok = $run !== 'meta';
 
     <form method="post" action="campaign_new.php">
         <?= Csrf::field() ?>
+        <fieldset>
+            <legend>Fill mode</legend>
+            <div class="picker-modes">
+                <label class="check"><input type="radio" name="fill_mode" value="manual" checked> Manual — I fill everything myself</label>
+                <label class="check"><input type="radio" name="fill_mode" value="auto"> Auto — fill the form from the product's saved profile</label>
+            </div>
+            <p class="picker-hint" id="auto-status" data-setup="<?= $profilesReady ? 'ready' : 'pending' ?>">Manual mode: the form works exactly as it always has. Switch to Auto, then pick a product — its saved settings, texts and countries fill in for you. Everything stays editable, and nothing is created until you press the button at the bottom.<?php if (!$profilesReady): ?> Auto-fill itself is still waiting for one small database step (see the Product Profiles page) — Manual is unaffected.<?php endif; ?></p>
+        </fieldset>
+
         <label>Product
             <input type="text" name="product" id="campaign-product" required list="product-list" placeholder="e.g. Ginseng Five Treasure Tea">
             <datalist id="product-list">
@@ -349,24 +397,29 @@ $tickTiktok = $run !== 'meta';
             </datalist>
         </label>
 
+        <label>Campaign name (optional)
+            <input type="text" name="campaign_name" id="campaign-name" placeholder="Leave empty and the name is made for you">
+        </label>
+        <p class="picker-hint">In Auto mode the name is made for you — product, platform and date — and you can change it. With both platforms ticked, each saved campaign carries its own platform name.</p>
+
         <fieldset>
             <legend>Where will the campaign run?</legend>
             <p class="picker-hint">Tick the platform list below: tick <strong>both</strong> to send the campaign to both platforms, or tick <strong>one</strong> to send it to that platform only.</p>
             <div class="platform-picker">
-                <label class="platform-option"><input type="checkbox" name="platforms[]" value="meta" <?= $tickMeta ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/facebook.svg" alt=""> <span>Meta<span class="small-en">Facebook + Instagram</span></span></label>
-                <label class="platform-option"><input type="checkbox" name="platforms[]" value="tiktok" <?= $tickTiktok ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/tiktok.svg" alt=""> <span>TikTok</span></label>
+                <label class="platform-option"><input type="checkbox" class="platform-box" name="platforms[]" value="meta" <?= $tickMeta ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/facebook.svg" alt=""> <span>Meta<span class="small-en">Facebook + Instagram</span></span></label>
+                <label class="platform-option"><input type="checkbox" class="platform-box" name="platforms[]" value="tiktok" <?= $tickTiktok ? 'checked' : '' ?>> <img class="picker-logo" src="assets/img/tiktok.svg" alt=""> <span>TikTok</span></label>
             </div>
         </fieldset>
 
         <fieldset>
             <legend>Countries</legend>
             <?php foreach ($countries as $code => $label): ?>
-            <label class="check"><input type="checkbox" name="countries[]" value="<?= e($code) ?>" checked> <?= e($label) ?></label>
+            <label class="check"><input type="checkbox" class="country-box" name="countries[]" value="<?= e($code) ?>" checked> <?= e($label) ?></label>
             <?php endforeach; ?>
         </fieldset>
 
         <label>Landing page URL — the product page the ad sends people to
-            <input type="url" name="landing_url" value="https://globalfreesouq.com/products/" placeholder="https://globalfreesouq.com/products/…">
+            <input type="url" name="landing_url" id="landing-url" value="https://globalfreesouq.com/products/" placeholder="https://globalfreesouq.com/products/…">
         </label>
 
         <fieldset>
@@ -404,23 +457,23 @@ $tickTiktok = $run !== 'meta';
             <legend><img class="picker-logo" src="assets/img/facebook.svg" alt=""> Meta — Facebook + Instagram</legend>
 
             <label>Daily budget (SAR)
-                <input type="number" name="meta_daily_budget" min="1" step="0.01" placeholder="e.g. 80">
+                <input type="number" name="meta_daily_budget" id="meta-daily-budget" min="1" step="0.01" placeholder="e.g. 80">
             </label>
             <p class="picker-hint">The budget sits on the <strong>ad set</strong>, exactly like your Ads Manager campaigns.</p>
-            <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
+            <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" id="meta-acb" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
             <p class="picker-hint">Leave unticked: the budget stays on the ad set (your normal setup).</p>
 
             <div class="form-row">
                 <label>Age from
-                    <input type="number" name="meta_age_min" min="13" max="65" value="18">
+                    <input type="number" name="meta_age_min" id="meta-age-min" min="13" max="65" value="18">
                 </label>
                 <label>Age to (65 = 65+)
-                    <input type="number" name="meta_age_max" min="13" max="65" value="65">
+                    <input type="number" name="meta_age_max" id="meta-age-max" min="13" max="65" value="65">
                 </label>
             </div>
 
             <label>Gender
-                <select name="meta_gender">
+                <select name="meta_gender" id="meta-gender">
                     <option value="all" selected>All</option>
                     <option value="male">Men</option>
                     <option value="female">Women</option>
@@ -429,28 +482,28 @@ $tickTiktok = $run !== 'meta';
 
             <fieldset>
                 <legend>Placements</legend>
-                <label class="check"><input type="checkbox" name="meta_advantage_placements" value="1" checked> Advantage+ placements</label>
+                <label class="check"><input type="checkbox" name="meta_advantage_placements" id="meta-adv-placements" value="1" checked> Advantage+ placements</label>
                 <p class="picker-hint">Untick Advantage+ to choose the placements yourself:</p>
-                <label class="check"><input type="checkbox" name="meta_placement_facebook" value="1" checked> Facebook</label>
-                <label class="check"><input type="checkbox" name="meta_placement_instagram" value="1" checked> Instagram</label>
+                <label class="check"><input type="checkbox" name="meta_placement_facebook" id="meta-pl-fb" value="1" checked> Facebook</label>
+                <label class="check"><input type="checkbox" name="meta_placement_instagram" id="meta-pl-ig" value="1" checked> Instagram</label>
             </fieldset>
 
             <div class="switch-row">
                 <span class="switch-label">Catalogue ads — OFF (build without catalogue)</span>
-                <label class="switch"><input type="checkbox" name="meta_catalogue_ads" value="1"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" name="meta_catalogue_ads" id="meta-catalogue" value="1"><span class="slider"></span></label>
             </div>
             <p class="picker-hint">You always remove the catalogue when you build by hand — this stays OFF unless you switch it on here.</p>
 
             <p class="fixed-line">Pixel: <strong>GFS (1833176984553381)</strong> · Optimisation event: <strong>Purchase</strong> — fixed for every campaign.</p>
 
             <label>Bid strategy
-                <select name="meta_bid_strategy">
+                <select name="meta_bid_strategy" id="meta-bid-strategy">
                     <option value="LOWEST_COST_WITHOUT_CAP" selected>Lowest cost (no cap) — your default</option>
                     <option value="LOWEST_COST_WITH_COST_CAP">Cost per result goal</option>
                 </select>
             </label>
             <label>Cost goal (SAR per result — only with “Cost per result goal”, optional)
-                <input type="number" name="meta_cost_goal" min="0" step="0.01" placeholder="e.g. 30">
+                <input type="number" name="meta_cost_goal" id="meta-cost-goal" min="0" step="0.01" placeholder="e.g. 30">
             </label>
 
             <div class="form-row">
@@ -463,48 +516,48 @@ $tickTiktok = $run !== 'meta';
             </div>
 
             <label>Detailed targeting — interests (optional, comma-separated)
-                <input type="text" name="meta_interests" placeholder="e.g. Skin care, Beauty, Herbal tea">
+                <input type="text" name="meta_interests" id="meta-interests" placeholder="e.g. Skin care, Beauty, Herbal tea">
             </label>
             <p class="picker-hint">Names are matched to Meta interest IDs at build time; any name that cannot be matched is saved as text with the campaign instead of failing the build.</p>
 
             <label>Primary text 1 (the ad uses this one)
-                <input type="text" name="meta_ad_texts[]" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
+                <input type="text" class="meta-ad-text" name="meta_ad_texts[]" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
             </label>
             <label>Primary text 2 (optional)
-                <input type="text" name="meta_ad_texts[]">
+                <input type="text" class="meta-ad-text" name="meta_ad_texts[]">
             </label>
             <label>Primary text 3 (optional)
-                <input type="text" name="meta_ad_texts[]">
+                <input type="text" class="meta-ad-text" name="meta_ad_texts[]">
             </label>
             <label>Primary text 4 (optional)
-                <input type="text" name="meta_ad_texts[]">
+                <input type="text" class="meta-ad-text" name="meta_ad_texts[]">
             </label>
             <label>Primary text 5 (optional)
-                <input type="text" name="meta_ad_texts[]">
+                <input type="text" class="meta-ad-text" name="meta_ad_texts[]">
             </label>
 
             <label>Headline 1 (the ad uses this one)
-                <input type="text" name="meta_headlines[]" placeholder="e.g. توصيل مجاني — الدفع عند الاستلام">
+                <input type="text" class="meta-headline" name="meta_headlines[]" placeholder="e.g. توصيل مجاني — الدفع عند الاستلام">
             </label>
             <label>Headline 2 (optional)
-                <input type="text" name="meta_headlines[]">
+                <input type="text" class="meta-headline" name="meta_headlines[]">
             </label>
             <label>Headline 3 (optional)
-                <input type="text" name="meta_headlines[]">
+                <input type="text" class="meta-headline" name="meta_headlines[]">
             </label>
             <label>Headline 4 (optional)
-                <input type="text" name="meta_headlines[]">
+                <input type="text" class="meta-headline" name="meta_headlines[]">
             </label>
             <label>Headline 5 (optional)
-                <input type="text" name="meta_headlines[]">
+                <input type="text" class="meta-headline" name="meta_headlines[]">
             </label>
 
             <label>Description (optional)
-                <input type="text" name="meta_description" placeholder="Shown under the headline on some placements">
+                <input type="text" name="meta_description" id="meta-description" placeholder="Shown under the headline on some placements">
             </label>
 
             <label>Call to action button
-                <select name="meta_cta">
+                <select name="meta_cta" id="meta-cta">
                     <option value="SHOP_NOW" selected>Shop now</option>
                     <option value="ORDER_NOW">Order now</option>
                     <option value="LEARN_MORE">Learn more</option>
@@ -517,20 +570,20 @@ $tickTiktok = $run !== 'meta';
             <legend><img class="picker-logo" src="assets/img/tiktok.svg" alt=""> TikTok</legend>
 
             <label>Daily budget (QAR)
-                <input type="number" name="tiktok_daily_budget" min="1" step="0.01" placeholder="e.g. 80">
+                <input type="number" name="tiktok_daily_budget" id="tiktok-daily-budget" min="1" step="0.01" placeholder="e.g. 80">
             </label>
 
             <fieldset>
                 <legend>Age groups</legend>
-                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_18_24" checked> 18–24</label>
-                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_25_34" checked> 25–34</label>
-                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_35_44" checked> 35–44</label>
-                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_45_54" checked> 45–54</label>
-                <label class="check"><input type="checkbox" name="tiktok_age_groups[]" value="AGE_55_100" checked> 55+</label>
+                <label class="check"><input type="checkbox" class="tiktok-age" name="tiktok_age_groups[]" value="AGE_18_24" checked> 18–24</label>
+                <label class="check"><input type="checkbox" class="tiktok-age" name="tiktok_age_groups[]" value="AGE_25_34" checked> 25–34</label>
+                <label class="check"><input type="checkbox" class="tiktok-age" name="tiktok_age_groups[]" value="AGE_35_44" checked> 35–44</label>
+                <label class="check"><input type="checkbox" class="tiktok-age" name="tiktok_age_groups[]" value="AGE_45_54" checked> 45–54</label>
+                <label class="check"><input type="checkbox" class="tiktok-age" name="tiktok_age_groups[]" value="AGE_55_100" checked> 55+</label>
             </fieldset>
 
             <label>Gender
-                <select name="tiktok_gender">
+                <select name="tiktok_gender" id="tiktok-gender">
                     <option value="all" selected>All</option>
                     <option value="male">Male</option>
                     <option value="female">Female</option>
@@ -541,18 +594,18 @@ $tickTiktok = $run !== 'meta';
 
             <div class="switch-row">
                 <span class="switch-label">Catalogue ads — OFF (build without catalogue)</span>
-                <label class="switch"><input type="checkbox" name="tiktok_catalogue_ads" value="1"><span class="slider"></span></label>
+                <label class="switch"><input type="checkbox" name="tiktok_catalogue_ads" id="tiktok-catalogue" value="1"><span class="slider"></span></label>
             </div>
             <p class="picker-hint">Stays OFF unless you switch it on here — the same rule as Meta.</p>
 
             <label>Bid strategy
-                <select name="tiktok_bid_type">
+                <select name="tiktok_bid_type" id="tiktok-bid-type">
                     <option value="BID_TYPE_NO_BID" selected>Maximum results — your default</option>
                     <option value="BID_TYPE_CUSTOM">Lowest cost (with a bid)</option>
                 </select>
             </label>
             <label>Bid (QAR — only with “Lowest cost”, optional)
-                <input type="number" name="tiktok_bid_price" min="0" step="0.01" placeholder="e.g. 5">
+                <input type="number" name="tiktok_bid_price" id="tiktok-bid-price" min="0" step="0.01" placeholder="e.g. 5">
             </label>
 
             <div class="form-row">
@@ -565,17 +618,17 @@ $tickTiktok = $run !== 'meta';
             </div>
 
             <label>Interest categories — note (optional)
-                <input type="text" name="tiktok_interest_note" placeholder="e.g. Beauty & personal care">
+                <input type="text" name="tiktok_interest_note" id="tiktok-interest-note" placeholder="e.g. Beauty & personal care">
             </label>
             <p class="picker-hint">Saved with the campaign record as a note for now.</p>
 
             <label>Ad text
-                <input type="text" name="tiktok_ad_text" maxlength="100" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
+                <input type="text" name="tiktok_ad_text" id="tiktok-ad-text" maxlength="100" placeholder="e.g. شاي الجينسنغ الخمسة كنوز 84.87 ريال بدلاً من 169.74…">
             </label>
             <p class="picker-hint">Up to 100 characters — TikTok shows one ad text.</p>
 
             <label>Call to action button
-                <select name="tiktok_cta">
+                <select name="tiktok_cta" id="tiktok-cta">
                     <option value="SHOP_NOW" selected>Shop now</option>
                     <option value="ORDER_NOW">Order now</option>
                 </select>
@@ -586,4 +639,5 @@ $tickTiktok = $run !== 'meta';
     </form>
 </section>
 <script src="assets/js/creative_picker.js" defer></script>
+<script src="assets/js/auto_fill.js" defer></script>
 <?php require __DIR__ . '/_footer.php'; ?>

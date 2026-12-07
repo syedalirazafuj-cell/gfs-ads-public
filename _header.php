@@ -40,6 +40,7 @@ $user = $user ?? Auth::user();
         <a href="creatives.php" class="nav-link">Creative Library</a>
         <?php if ($user['role'] === 'main'): ?>
         <a href="campaign_new.php" class="btn btn-gold">+ New Campaign</a>
+        <a href="profiles.php" class="nav-link">Product Profiles</a>
         <a href="connections.php" class="nav-link">Connections</a>
         <?php endif; ?>
         <span class="who"><?= e($user['display_name']) ?> · <?= $user['role'] === 'main' ? 'Main account' : 'Guest — view only' ?></span>
