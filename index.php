@@ -228,7 +228,7 @@ require __DIR__ . '/_header.php';
     <?php else: ?>
     <div class="table-scroll">
     <table class="mini">
-        <tr><th>Prepared on</th><th>Platform</th><th>Name</th><th>Product</th><th>Countries</th><th>Daily budget</th><th>Video</th><th>Status</th></tr>
+        <tr><th>Prepared on</th><th>Platform</th><th>Name</th><th>Product</th><th>Countries</th><th>Daily budget</th><th>Video</th><th>Status</th><?php if ($user['role'] === 'main'): ?><th>Actions</th><?php endif; ?></tr>
         <?php foreach ($localCampaigns as $c): ?>
         <tr>
             <td><?= e($c['created_at']) ?></td>
@@ -239,6 +239,9 @@ require __DIR__ . '/_header.php';
             <td><?= money((float)$c['daily_budget']) ?> <?= e($c['currency']) ?></td>
             <td><?= e($c['creative_title'] ?? '—') ?></td>
             <td><?php if ($c['status'] === 'awaiting_connection'): ?><span class="badge badge-wait">Awaiting connection</span><?php elseif ($c['status'] === 'paused'): ?><span class="badge badge-ok">Paused — ready</span><?php else: ?><span class="badge badge-wait"><?= e($c['status']) ?></span><?php endif; ?></td>
+            <?php if ($user['role'] === 'main'): ?>
+            <td><a class="btn btn-danger btn-small" href="campaign_delete.php?id=<?= (int)$c['id'] ?>">Delete</a></td>
+            <?php endif; ?>
         </tr>
         <?php endforeach; ?>
     </table>

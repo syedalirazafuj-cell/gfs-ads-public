@@ -99,6 +99,9 @@ body {
 .btn-navy { background: var(--navy); color: #fff; }
 .btn-navy:hover { background: var(--navy-dark); }
 .btn.wide { width: 100%; }
+.btn-danger { background: #B03A2E; color: #fff; }
+.btn-danger:hover { background: #8C2B1D; }
+.btn-small { height: 34px; min-width: 0; padding: 0 16px; font-size: 13.5px; }
 .nav .btn { height: 42px; min-width: 0; padding: 0 20px; font-size: 14.5px; }
 
 /* ---------- Layout & cards ---------- */
