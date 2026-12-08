@@ -31,6 +31,27 @@
     var modeInputs = document.querySelectorAll('input[name="fill_mode"]');
     if (!productInput || !statusEl || !modeInputs.length) { return; }
 
+    // Tappable product chips (campaign_new.php renders them when profiles
+    // exist). The native <datalist> is unreliable in some mobile browsers
+    // (a tapped suggestion may never reach the input), so in Auto mode the
+    // chips are the primary way to pick a product: one tap sets the field
+    // and fetches the profile. Typing/datalist keep working as before.
+    var chipsEl = document.getElementById('auto-chips');
+    var chips = chipsEl ? chipsEl.querySelectorAll('.auto-chip') : [];
+    function syncChips() {
+        if (chipsEl) { chipsEl.hidden = !(mode === 'auto' && !setupPending); }
+    }
+    Array.prototype.forEach.call(chips, function (chip) {
+        chip.addEventListener('click', function () {
+            var name = chip.getAttribute('data-product') || '';
+            if (name === '') { return; }
+            productInput.value = name;
+            Array.prototype.forEach.call(chips, function (c) { c.classList.remove('active'); });
+            chip.classList.add('active');
+            fetchProfile(name, true);
+        });
+    });
+
     var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     var setupPending = statusEl.getAttribute('data-setup') === 'pending';
     var MANUAL_HINT = statusEl.textContent;
@@ -45,6 +66,7 @@
         if (r.checked) { mode = r.value; }
         r.addEventListener('change', function () {
             mode = r.value;
+            syncChips();
             if (mode === 'auto') {
                 if (setupPending) {
                     showPending();
@@ -59,6 +81,8 @@
             }
         });
     });
+
+    syncChips();
 
     productInput.addEventListener('change', function () {
         if (mode === 'auto' && !setupPending) { fetchProfile(productInput.value.trim(), true); }
@@ -98,7 +122,7 @@
             headers: { 'Accept': 'application/json' }
         }).then(function (res) { return res.json(); }).then(function (data) {
             if (!data) { return; }
-            if (data.setup_pending) { setupPending = true; showPending(); return; }
+            if (data.setup_pending) { setupPending = true; syncChips(); showPending(); return; }
             if (!data.found) {
                 if (announce) {
                     show('alert', 'No Auto profile for "' + name + '" yet — the form stays manual for this product. You can create its profile on the Product Profiles page; until then, fill the form by hand as usual.');

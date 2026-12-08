@@ -425,6 +425,14 @@ $tickTiktok = $run !== 'meta';
                 <?php endforeach; ?>
             </datalist>
         </label>
+        <?php if ($profilesReady && !empty($profileProducts)): ?>
+        <div class="auto-chips" id="auto-chips" hidden>
+            <span class="auto-chips-label">Auto mode: tap a product and its saved profile fills the whole form — no typing needed.</span>
+            <?php foreach ($profileProducts as $pp): ?>
+            <button type="button" class="auto-chip" data-product="<?= e($pp) ?>"><?= e($pp) ?></button>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
 
         <label>Campaign name (optional)
             <input type="text" name="campaign_name" id="campaign-name" placeholder="Leave empty and the name is made for you">
