@@ -358,6 +358,7 @@ table.mini tr.today-row td { background: var(--wait-bg); }
 @media (min-width: 640px) { .creative-grid { grid-template-columns: 1fr 1fr; } }
 @media (min-width: 980px) { .creative-grid { grid-template-columns: 1fr 1fr 1fr; } }
 .creative-card {
+    position: relative;
     display: block; margin: 0;
     font-weight: 400; color: var(--text);
     background: #fff; border: 1.5px solid var(--border);
@@ -389,3 +390,30 @@ table.mini tr.today-row td { background: var(--wait-bg); }
     font-size: 14px; font-weight: 600; color: var(--text);
 }
 .filter-pills a.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+
+/* ---------- Creative review marks (Good to go / Risky / Borderline) ---------- */
+/* Overlay badge on the library card's video, top-left corner */
+.mark-badge {
+    position: absolute; top: 10px; left: 10px; z-index: 2;
+    padding: 4px 12px; border-radius: 999px;
+    font-size: 12px; font-weight: 800; letter-spacing: .3px;
+    color: #fff; box-shadow: 0 2px 8px rgba(12, 39, 67, .35);
+    pointer-events: none;
+}
+/* Inline variant for the campaign creative picker (sits under the title) */
+.mark-badge.static {
+    position: static; display: inline-block;
+    margin: 2px 0 4px; box-shadow: none; pointer-events: auto;
+}
+.mark-good { background: #1e7d32; }
+.mark-risky { background: #b3261e; }
+.mark-borderline { background: #b26a00; }
+/* Per-card mark buttons under the library card meta (MAIN only) */
+.mark-actions { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 14px 12px; margin: 0; }
+.mark-actions button {
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    color: var(--muted); background: #F8FAFC;
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 11px; cursor: pointer;
+}
+.mark-actions button:hover { color: var(--navy); border-color: var(--navy); }

@@ -33,8 +33,68 @@ try {
 } catch (Throwable $ignored) {
 }
 
+// Creative review marks — a side table (created on first use, no schema
+// migration) mapping a creative to its review status: 'good' (Good to
+// go), 'risky' (do not use) or 'borderline' (held out). Marks are an
+// aid only: any failure here leaves the map empty and the library
+// working exactly as before.
+$creativeMarks = [];
+try {
+    Database::pdo()->exec(
+        'CREATE TABLE IF NOT EXISTS creative_marks (
+             creative_id INT PRIMARY KEY,
+             status VARCHAR(16) NOT NULL,
+             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+         )'
+    );
+    foreach (Database::pdo()->query('SELECT creative_id, status FROM creative_marks')->fetchAll() as $markRow) {
+        $creativeMarks[(int)$markRow['creative_id']] = (string)$markRow['status'];
+    }
+} catch (Throwable $ignored) {
+    $creativeMarks = [];
+}
+
+// Badge CSS class + label per review status (same wording as the badge
+// in the campaign form's creative picker).
+$markBadge = static function (string $status): array {
+    return [
+        'good'       => ['mark-good', '✓ GOOD TO GO'],
+        'risky'      => ['mark-risky', '⚠ DO NOT USE — CLAIMS RISK'],
+        'borderline' => ['mark-borderline', '◐ BORDERLINE — HELD OUT'],
+    ][$status] ?? ['', ''];
+};
+
 if ($isMain && $_SERVER['REQUEST_METHOD'] === 'POST') {
     Csrf::verify();
+
+    // Review-mark posts (the small Mark good / Borderline / Risky / Clear
+    // forms under each library card) are handled here and skip the upload
+    // validation below entirely. Status '' clears the mark.
+    $markHandled = false;
+    if ((string)($_POST['mark_action'] ?? '') === 'set') {
+        $markHandled = true;
+        $markId = (int)($_POST['creative_id'] ?? 0);
+        $markStatus = (string)($_POST['status'] ?? '');
+        if ($markId > 0 && in_array($markStatus, ['good', 'risky', 'borderline', ''], true)) {
+            try {
+                if ($markStatus === '') {
+                    $stmt = Database::pdo()->prepare('DELETE FROM creative_marks WHERE creative_id = ?');
+                    $stmt->execute([$markId]);
+                    unset($creativeMarks[$markId]);
+                } else {
+                    $stmt = Database::pdo()->prepare(
+                        'INSERT INTO creative_marks (creative_id, status) VALUES (?, ?)
+                         ON DUPLICATE KEY UPDATE status = VALUES(status)'
+                    );
+                    $stmt->execute([$markId, $markStatus]);
+                    $creativeMarks[$markId] = $markStatus;
+                }
+                $done = 'Video mark updated.';
+            } catch (Throwable $ignored) {
+            }
+        }
+    }
+
     $title = trim((string)($_POST['title'] ?? ''));
     $notes = trim((string)($_POST['notes'] ?? ''));
 
@@ -54,12 +114,12 @@ if ($isMain && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $product = trim((string)($_POST['product'] ?? ''));
     }
 
-    if ($title === '') $errors[] = 'Please give the video a title.';
-    if (!isset($_FILES['video']) || $_FILES['video']['error'] === UPLOAD_ERR_NO_FILE) {
+    if (!$markHandled && $title === '') $errors[] = 'Please give the video a title.';
+    if (!$markHandled && (!isset($_FILES['video']) || $_FILES['video']['error'] === UPLOAD_ERR_NO_FILE)) {
         $errors[] = 'Please choose the video file.';
     }
 
-    if (!$errors) {
+    if (!$markHandled && !$errors) {
         $file = $_FILES['video'];
         if ($file['error'] !== UPLOAD_ERR_OK) {
             $errors[] = 'Upload failed (code ' . (int)$file['error'] . ').';
@@ -112,6 +172,25 @@ try {
 } catch (Throwable $ignored) {
 }
 
+// Optional review-mark filter: ?mark=good|risky|borderline — combined
+// with the product filter above by narrowing the fetched items in PHP.
+$markFilter = (string)($_GET['mark'] ?? '');
+if (!in_array($markFilter, ['good', 'risky', 'borderline'], true)) {
+    $markFilter = '';
+}
+if ($markFilter !== '') {
+    $items = array_values(array_filter($items, static function ($it) use ($creativeMarks, $markFilter) {
+        return ($creativeMarks[(int)$it['id']] ?? '') === $markFilter;
+    }));
+}
+
+// Link bases for the filter pills: each set of pills preserves the other
+// filter (product links carry the active mark, mark links the product).
+$markSuffix = $markFilter !== '' ? '&mark=' . urlencode($markFilter) : '';
+$markBase = ($filter !== null && $filter !== '')
+    ? 'creatives.php?product=' . urlencode($filter) . '&'
+    : 'creatives.php?';
+
 $pageTitle = 'Creative Library';
 require __DIR__ . '/_header.php';
 ?>
@@ -151,26 +230,44 @@ require __DIR__ . '/_header.php';
     <?php endif; ?>
 
     <div class="filter-pills">
-        <a href="creatives.php" class="<?= ($filter === null || $filter === '') ? 'on' : '' ?>">All products</a>
+        <a href="creatives.php<?= $markFilter !== '' ? '?mark=' . urlencode($markFilter) : '' ?>" class="<?= ($filter === null || $filter === '') ? 'on' : '' ?>">All products</a>
         <?php foreach ($knownProducts as $kp): ?>
-        <a href="creatives.php?product=<?= urlencode($kp) ?>" class="<?= $filter === $kp ? 'on' : '' ?>"><?= e($kp) ?></a>
+        <a href="creatives.php?product=<?= urlencode($kp) ?><?= $markSuffix ?>" class="<?= $filter === $kp ? 'on' : '' ?>"><?= e($kp) ?></a>
         <?php endforeach; ?>
-        <a href="creatives.php?product=__unassigned__" class="<?= $filter === '__unassigned__' ? 'on' : '' ?>">Unassigned</a>
+        <a href="creatives.php?product=__unassigned__<?= $markSuffix ?>" class="<?= $filter === '__unassigned__' ? 'on' : '' ?>">Unassigned</a>
+        <a href="<?= e($markBase . 'mark=good') ?>" class="<?= $markFilter === 'good' ? 'on' : '' ?>">✓ Good to go</a>
+        <a href="<?= e($markBase . 'mark=risky') ?>" class="<?= $markFilter === 'risky' ? 'on' : '' ?>">⚠ Risky — do not use</a>
+        <a href="<?= e($markBase . 'mark=borderline') ?>" class="<?= $markFilter === 'borderline' ? 'on' : '' ?>">◐ Borderline</a>
     </div>
 
     <?php if (!$items): ?>
-        <p class="muted"><?= ($filter === null || $filter === '') ? 'The library is empty for now.' : 'No videos match this filter.' ?></p>
+        <p class="muted"><?= (($filter === null || $filter === '') && $markFilter === '') ? 'The library is empty for now.' : 'No videos match this filter.' ?></p>
     <?php else: ?>
     <div class="creative-grid">
         <?php foreach ($items as $it): ?>
         <article class="creative-card">
             <video controls preload="none" playsinline src="creative_media.php?id=<?= (int)$it['id'] ?>"></video>
+            <?php $markStatus = $creativeMarks[(int)$it['id']] ?? ''; ?>
+            <?php if ($markStatus !== ''): [$badgeClass, $badgeText] = $markBadge($markStatus); ?>
+            <span class="mark-badge <?= e($badgeClass) ?>"><?= e($badgeText) ?></span>
+            <?php endif; ?>
             <span class="creative-meta">
                 <span class="creative-title"><?= e($it['title']) ?></span>
                 <span class="muted"><?= $it['product'] !== '' ? e($it['product']) : 'No product assigned' ?> · <?= number_format(((int)$it['size_bytes']) / 1048576, 1) ?> MB</span>
                 <span class="muted"><?= e($it['original_name']) ?> · added <?= e($it['created_at']) ?></span>
                 <?php if (!empty($it['notes'])): ?><span class="muted"><?= e($it['notes']) ?></span><?php endif; ?>
             </span>
+            <?php if ($isMain): ?>
+            <form method="post" action="creatives.php" class="mark-actions">
+                <?= Csrf::field() ?>
+                <input type="hidden" name="mark_action" value="set">
+                <input type="hidden" name="creative_id" value="<?= (int)$it['id'] ?>">
+                <button type="submit" name="status" value="good">Mark good</button>
+                <button type="submit" name="status" value="borderline">Borderline</button>
+                <button type="submit" name="status" value="risky">Risky</button>
+                <button type="submit" name="status" value="">Clear</button>
+            </form>
+            <?php endif; ?>
         </article>
         <?php endforeach; ?>
     </div>

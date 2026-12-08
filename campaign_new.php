@@ -44,6 +44,35 @@ try {
 } catch (Throwable $ignored) {
 }
 
+// Creative review marks (side table creative_marks — see creatives.php):
+// id => 'good' | 'risky' | 'borderline', shown as a badge in the picker
+// below. Any failure simply means "no marks" and changes nothing else.
+$creativeMarks = [];
+try {
+    Database::pdo()->exec(
+        'CREATE TABLE IF NOT EXISTS creative_marks (
+             creative_id INT PRIMARY KEY,
+             status VARCHAR(16) NOT NULL,
+             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+         )'
+    );
+    foreach (Database::pdo()->query('SELECT creative_id, status FROM creative_marks')->fetchAll() as $markRow) {
+        $creativeMarks[(int)$markRow['creative_id']] = (string)$markRow['status'];
+    }
+} catch (Throwable $ignored) {
+    $creativeMarks = [];
+}
+
+// Badge CSS class + label per review status (same wording as the badge
+// in the Creative Library).
+$markBadge = static function (string $status): array {
+    return [
+        'good'       => ['mark-good', '✓ GOOD TO GO'],
+        'risky'      => ['mark-risky', '⚠ DO NOT USE — CLAIMS RISK'],
+        'borderline' => ['mark-borderline', '◐ BORDERLINE — HELD OUT'],
+    ][$status] ?? ['', ''];
+};
+
 // Known product names (from the library and past campaigns) — used for the
 // Product field's suggestion list and to filter the creative picker, so the
 // owner picks the exact spelling a creative was filed under.
@@ -442,6 +471,10 @@ $tickTiktok = $run !== 'meta';
                         <video controls preload="none" playsinline src="creative_media.php?id=<?= (int)$cr['id'] ?>"></video>
                         <span class="creative-meta">
                             <span class="creative-title"><?= e($cr['title']) ?></span>
+                            <?php $markStatus = $creativeMarks[(int)$cr['id']] ?? ''; ?>
+                            <?php if ($markStatus !== ''): [$badgeClass, $badgeText] = $markBadge($markStatus); ?>
+                            <span class="mark-badge static <?= e($badgeClass) ?>"><?= e($badgeText) ?></span>
+                            <?php endif; ?>
                             <span class="muted"><?= $cr['product'] !== '' ? e($cr['product']) : 'No product assigned' ?> · <?= number_format(((int)$cr['size_bytes']) / 1048576, 1) ?> MB</span>
                         </span>
                         <span class="picker-pick"><input type="radio" name="creative_id" value="<?= (int)$cr['id'] ?>"> Use this video</span>
