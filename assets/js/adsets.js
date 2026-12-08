@@ -202,6 +202,26 @@
         refreshBlockIndices();
     }
 
+    // ---- Platform sections: show only the ticked platforms ----------------
+    // Un-ticking a platform hides its whole form section (the values stay
+    // filled, nothing is lost — the section simply is not shown, and the
+    // server only builds the ticked platforms anyway). Both ticked =
+    // both sections; one ticked = only that one.
+    var metaSection = document.getElementById('meta-section');
+    var tiktokSection = document.getElementById('tiktok-section');
+    function syncPlatformSections() {
+        var ticked = {};
+        Array.prototype.forEach.call(document.querySelectorAll('.platform-box'), function (box) {
+            ticked[box.value] = box.checked;
+        });
+        if (metaSection) { metaSection.hidden = !ticked['meta']; }
+        if (tiktokSection) { tiktokSection.hidden = !ticked['tiktok']; }
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.platform-box'), function (box) {
+        box.addEventListener('change', syncPlatformSections);
+    });
+    syncPlatformSections();
+
     // ---- Init ---------------------------------------------------------------
     Array.prototype.forEach.call(document.querySelectorAll('[data-creative-grid]'), function (grid) {
         buildGrid(grid);

@@ -581,7 +581,7 @@ $renderAdSetBlock = static function ($idx, bool $canonical): string {
 
         <p class="muted">Videos are picked further down, inside each platform's own section — Meta and TikTok each take their own videos. Need to add a video first? Open the <a href="creatives.php">Creative Library</a> and upload it there — one upload can be used on both platforms.</p>
 
-        <fieldset>
+        <fieldset id="meta-section">
             <legend><img class="picker-logo" src="assets/img/facebook.svg" alt=""> Meta — Facebook + Instagram</legend>
 
             <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" id="meta-acb" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
@@ -681,7 +681,7 @@ $renderAdSetBlock = static function ($idx, bool $canonical): string {
             <p class="picker-hint" id="meta-total-hint"></p>
         </fieldset>
 
-        <fieldset>
+        <fieldset id="tiktok-section">
             <legend><img class="picker-logo" src="assets/img/tiktok.svg" alt=""> TikTok</legend>
 
             <label>Daily budget (QAR)
