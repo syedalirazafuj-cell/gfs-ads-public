@@ -131,28 +131,65 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($landingUrl !== '' && !preg_match('#^https?://#i', $landingUrl)) {
         $landingUrl = 'https://' . $landingUrl;
     }
-    $creativeId = (int)($_POST['creative_id'] ?? 0) ?: null;
-
-    // The chosen creative's stored file — the clients upload it themselves.
-    $creativeFile = null;
-    $creativeTitle = '';
-    if ($creativeId !== null) {
+    // Resolve a library creative ID to the record the clients need
+    // (stored file + title). Unknown IDs resolve to null; a record whose
+    // file is missing keeps an empty file path — the clients log and
+    // skip those honestly at build time.
+    $resolveCreative = static function (int $id) use ($creatives): ?array {
+        if ($id <= 0) return null;
         foreach ($creatives as $cr) {
-            if ((int)$cr['id'] === $creativeId) {
-                $creativeTitle = (string)$cr['title'];
+            if ((int)$cr['id'] === $id) {
                 $path = GFS_ADS_HOME . '/storage/uploads/' . (string)$cr['file_name'];
-                if (is_file($path)) $creativeFile = $path;
-                break;
+                return [
+                    'library_id' => $id,
+                    'file'  => is_file($path) ? $path : '',
+                    'title' => (string)$cr['title'],
+                ];
             }
         }
+        return null;
+    };
+
+    // ---- Meta ad sets -------------------------------------------------------
+    // One or more ad-set blocks, each with its own budget, age range,
+    // gender and chosen videos (max 5 per set, max 6 sets). Countries
+    // stay shared at the top of the form — every ad set in the campaign
+    // targets the same countries.
+    $metaAdSets = [];
+    foreach ((array)($_POST['meta_adsets'] ?? []) as $rawSet) {
+        if (!is_array($rawSet)) continue;
+        $setGenderRaw = (string)($rawSet['gender'] ?? 'all');
+        $setCreatives = [];
+        foreach ((array)($rawSet['creative_ids'] ?? []) as $cid) {
+            $rc = $resolveCreative((int)$cid);
+            if ($rc !== null) $setCreatives[] = $rc;
+            if (count($setCreatives) >= 5) break;
+        }
+        $metaAdSets[] = [
+            'daily_budget' => (float)($rawSet['budget'] ?? 0),
+            'age_min' => (int)($rawSet['age_min'] ?? 18),
+            'age_max' => (int)($rawSet['age_max'] ?? 65),
+            'gender'  => in_array($setGenderRaw, ['all', 'male', 'female'], true) ? $setGenderRaw : 'all',
+            'creatives' => $setCreatives,
+        ];
+        if (count($metaAdSets) >= 6) break;
+    }
+    if (!$metaAdSets) {
+        $metaAdSets[] = ['daily_budget' => 0, 'age_min' => 18, 'age_max' => 65, 'gender' => 'all', 'creatives' => []];
     }
 
-    // ---- Meta fields ----------------------------------------------------------
-    $metaBudget    = (float)($_POST['meta_daily_budget'] ?? 0);
-    $metaAgeMin    = (int)($_POST['meta_age_min'] ?? 18);
-    $metaAgeMax    = (int)($_POST['meta_age_max'] ?? 65);
-    $metaGenderRaw = (string)($_POST['meta_gender'] ?? 'all');
-    $metaGender    = in_array($metaGenderRaw, ['all', 'male', 'female'], true) ? $metaGenderRaw : 'all';
+    // ---- TikTok creatives ---------------------------------------------------
+    // TikTok's structure: one ad group per chosen video, one ad in each
+    // (max 6 videos). None chosen = one ad group without an ad.
+    $ttCreatives = [];
+    foreach ((array)($_POST['tiktok_creative_ids'] ?? []) as $cid) {
+        $rc = $resolveCreative((int)$cid);
+        if ($rc !== null) $ttCreatives[] = $rc;
+        if (count($ttCreatives) >= 6) break;
+    }
+
+    // ---- Meta fields (shared by every ad set; budget, ages and gender
+    // live on each ad-set block, parsed above) ------------------------------
     $metaAdvPl     = !empty($_POST['meta_advantage_placements']);
     $metaPlFb      = !empty($_POST['meta_placement_facebook']);
     $metaPlIg      = !empty($_POST['meta_placement_instagram']);
@@ -195,9 +232,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$picked)         $errors[] = 'Choose at least one country.';
     if ($landingUrl === '') $errors[] = 'Please enter the landing page URL — the product page the ad sends people to.';
     if (in_array('meta', $platforms, true)) {
-        if ($metaBudget <= 0) $errors[] = 'Meta: the daily budget must be greater than zero.';
-        if ($metaAgeMin < 13 || $metaAgeMax > 65 || $metaAgeMin > $metaAgeMax) {
-            $errors[] = 'Meta: check the age range (minimum 13, maximum 65, and the minimum must not be above the maximum).';
+        foreach ($metaAdSets as $si => $setDef) {
+            $setLabel = 'Meta ad set ' . ($si + 1);
+            if (!$metaAcb && $setDef['daily_budget'] <= 0) {
+                $errors[] = $setLabel . ': the daily budget must be greater than zero.';
+            }
+            if ($setDef['age_min'] < 13 || $setDef['age_max'] > 65 || $setDef['age_min'] > $setDef['age_max']) {
+                $errors[] = $setLabel . ': check the age range (minimum 13, maximum 65, and the minimum must not be above the maximum).';
+            }
+        }
+        if ($metaAcb && $metaAdSets[0]['daily_budget'] <= 0) {
+            $errors[] = 'Meta: with Advantage campaign budget ON, Ad Set 1\'s budget becomes the campaign budget — it must be greater than zero.';
         }
         if ($metaStart !== null && $metaEnd !== null && $metaEnd <= $metaStart) {
             $errors[] = 'Meta: the end time must be after the start time.';
@@ -214,6 +259,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $pdo = Database::pdo();
         $made = [];
+        $structure = [];
+        // Meta's representative creative for the campaigns row: the first
+        // video of the first ad set that has one.
+        $firstMetaCreative = null;
+        foreach ($metaAdSets as $setDef) {
+            if (!empty($setDef['creatives'])) { $firstMetaCreative = $setDef['creatives'][0]; break; }
+        }
         foreach ($platforms as $platform) {
             $currency = $platform === 'meta' ? 'SAR' : 'QAR';
             // Campaign name: an owner-typed / Auto-generated name wins.
@@ -236,15 +288,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $externalId = null;
 
             if ($platform === 'meta') {
-                $budget = $metaBudget;
+                // The row's daily budget is the campaign's true daily
+                // total: Ad Set 1's budget when it sits on the campaign
+                // (Advantage campaign budget), otherwise the sum of the
+                // ad sets' budgets.
+                $metaTotalBudget = 0.0;
+                foreach ($metaAdSets as $setDef) $metaTotalBudget += $setDef['daily_budget'];
+                $budget = $metaAcb ? $metaAdSets[0]['daily_budget'] : $metaTotalBudget;
+                $creativeId = $firstMetaCreative['library_id'] ?? null;
                 $settings = [
                     'landing_url' => $landingUrl,
                     'budget_level' => $metaAcb ? 'campaign' : 'adset',
                     'bid_strategy' => $metaBid,
                     'cost_goal' => $metaCostGoal > 0 ? $metaCostGoal : null,
-                    'age_min' => $metaAgeMin,
-                    'age_max' => $metaAgeMax,
-                    'gender' => $metaGender,
+                    'age_min' => $metaAdSets[0]['age_min'],
+                    'age_max' => $metaAdSets[0]['age_max'],
+                    'gender' => $metaAdSets[0]['gender'],
+                    'ad_sets' => array_map(static function ($setDef) {
+                        return [
+                            'daily_budget' => $setDef['daily_budget'],
+                            'age_min' => $setDef['age_min'],
+                            'age_max' => $setDef['age_max'],
+                            'gender' => $setDef['gender'],
+                            'creative_ids' => array_map(static fn($c) => $c['library_id'], $setDef['creatives']),
+                        ];
+                    }, $metaAdSets),
                     'advantage_placements' => $metaAdvPl,
                     'placements' => ['facebook' => $metaPlFb, 'instagram' => $metaPlIg],
                     'catalogue_ads' => $metaCatalogue,
@@ -260,14 +328,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'product' => $product,
                     'countries' => $picked,
                     'landing_url' => $landingUrl,
-                    'daily_budget' => $metaBudget,
-                    'daily_budget_minor' => (int)round($metaBudget * 100),
+                    'daily_budget' => $budget,
+                    'daily_budget_minor' => (int)round($metaAdSets[0]['daily_budget'] * 100),
                     'budget_level' => $metaAcb ? 'campaign' : 'adset',
                     'bid_strategy' => $metaBid,
                     'cost_goal_minor' => $metaCostGoal > 0 ? (int)round($metaCostGoal * 100) : null,
-                    'age_min' => $metaAgeMin,
-                    'age_max' => $metaAgeMax,
-                    'gender' => $metaGender,
+                    'age_min' => $metaAdSets[0]['age_min'],
+                    'age_max' => $metaAdSets[0]['age_max'],
+                    'gender' => $metaAdSets[0]['gender'],
+                    'ad_sets' => array_map(static function ($setDef) {
+                        return [
+                            'daily_budget_minor' => (int)round($setDef['daily_budget'] * 100),
+                            'age_min' => $setDef['age_min'],
+                            'age_max' => $setDef['age_max'],
+                            'gender' => $setDef['gender'],
+                            'creatives' => $setDef['creatives'],
+                        ];
+                    }, $metaAdSets),
                     'advantage_placements' => $metaAdvPl,
                     'placements' => ['facebook' => $metaPlFb, 'instagram' => $metaPlIg],
                     'catalogue_ads' => $metaCatalogue,
@@ -279,8 +356,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'end_time' => $metaEnd,
                     'interests' => $metaInterests,
                     'creative_id' => $creativeId,
-                    'creative_file' => $creativeFile,
-                    'creative_title' => $creativeTitle,
+                    'creative_file' => $firstMetaCreative['file'] ?? null,
+                    'creative_title' => $firstMetaCreative['title'] ?? '',
                 ];
                 $client = new MetaAdsClient();
                 $adTextsJson = $metaTexts ? json_encode($metaTexts) : null;
@@ -289,6 +366,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $ctaVal = $metaCta;
             } else {
                 $budget = $ttBudget;
+                $creativeId = $ttCreatives[0]['library_id'] ?? null;
                 $settings = [
                     'landing_url' => $landingUrl,
                     'age_groups' => $ttAges,
@@ -296,6 +374,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'placements' => ['PLACEMENT_TIKTOK'],
                     'search_results' => true,
                     'catalogue_ads' => $ttCatalogue,
+                    'creative_ids' => array_map(static fn($c) => $c['library_id'], $ttCreatives),
                     'bid_type' => $ttBid,
                     'bid_price' => $ttBidPrice > 0 ? $ttBidPrice : null,
                     'start_time' => $ttStart,
@@ -319,9 +398,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'ad_text' => $ttText,
                     'cta' => $ttCta,
                     'catalogue_ads' => $ttCatalogue,
+                    'creatives' => $ttCreatives,
                     'creative_id' => $creativeId,
-                    'creative_file' => $creativeFile,
-                    'creative_title' => $creativeTitle,
+                    'creative_file' => $ttCreatives[0]['file'] ?? null,
+                    'creative_title' => $ttCreatives[0]['title'] ?? '',
                 ];
                 $client = new TikTokAdsClient();
                 $adTextsJson = $ttText !== '' ? json_encode([$ttText]) : null;
@@ -346,6 +426,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'creative_id' => $res['data']['creative_id'] ?? null,
                         'ad_id'       => $res['data']['ad_id'] ?? null,
                     ]);
+                    if (!empty($res['data']['adsets']))   $settings['external']['adsets']   = $res['data']['adsets'];
+                    if (!empty($res['data']['adgroups'])) $settings['external']['adgroups'] = $res['data']['adgroups'];
                 }
                 if ($res['ok']) {
                     $status = 'paused';
@@ -368,13 +450,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     json_encode($settings),
                 ]);
                 $made[] = ucfirst($platform) . ': ' . $status;
+                if ($platform === 'meta') {
+                    $vids = 0;
+                    foreach ($metaAdSets as $setDef) $vids += count($setDef['creatives']);
+                    $structure[] = 'Meta: 1 campaign · ' . count($metaAdSets) . ' ad set(s) · ' . $vids . ' video(s)';
+                } else {
+                    $structure[] = 'TikTok: 1 campaign · ' . max(1, count($ttCreatives)) . ' ad group(s) · ' . count($ttCreatives) . ' video(s)';
+                }
             } catch (Throwable $ex) {
                 $errors[] = 'Saving the ' . ucfirst($platform) . ' brief failed. If this keeps happening, run sql/migration-2026-12-06-campaign-fields.sql once in phpMyAdmin, then try again.';
                 $made[] = ucfirst($platform) . ': save failed';
             }
         }
         if ($made) {
-            $done = 'Campaign brief saved — ' . implode(' · ', $made) . '. Nothing is live: campaigns are always created paused and only launch after the owner\'s approval.';
+            $done = 'Campaign brief saved — ' . implode(' · ', $made) . '.'
+                . ($structure ? ' Structure — ' . implode(' · ', $structure) . '.' : '')
+                . ' Nothing is live: campaigns are always created paused and only launch after the owner\'s approval.';
         }
     }
 }
@@ -387,6 +478,35 @@ require __DIR__ . '/_header.php';
 $run = (string)($_GET['run'] ?? 'both');
 $tickMeta   = $run !== 'tiktok';
 $tickTiktok = $run !== 'meta';
+// One Meta ad-set block. Block 0 carries the canonical input IDs the
+// Auto-fill script writes to (meta-daily-budget, meta-age-min,
+// meta-age-max, meta-gender); adsets.js clones further blocks from the
+// <template> at the bottom of the page (index placeholder __IDX__).
+// The video grids inside the blocks are filled by adsets.js from the
+// page's creatives JSON, so the card markup lives in exactly one place.
+$renderAdSetBlock = static function ($idx, bool $canonical): string {
+    $s = (string)$idx;
+    $idB   = $canonical ? ' id="meta-daily-budget"' : '';
+    $idMin = $canonical ? ' id="meta-age-min"' : '';
+    $idMax = $canonical ? ' id="meta-age-max"' : '';
+    $idG   = $canonical ? ' id="meta-gender"' : '';
+    $html = '<div class="adset-block" data-adset-block>';
+    $html .= '<div class="adset-head"><strong class="adset-title">Ad Set ' . ($s === '__IDX__' ? 'N' : (string)((int)$s + 1)) . '</strong>'
+        . '<button type="button" class="btn btn-small adset-remove"' . ($canonical ? ' hidden' : '') . '>Remove this ad set</button></div>';
+    $html .= '<div class="form-row">'
+        . '<label>Daily budget (SAR)<input type="number" name="meta_adsets[' . $s . '][budget]"' . $idB . ' class="adset-budget" min="1" step="0.01" placeholder="e.g. 40"></label>'
+        . '<label>Age from<input type="number" name="meta_adsets[' . $s . '][age_min]"' . $idMin . ' min="13" max="65" value="18"></label>'
+        . '<label>Age to (65 = 65+)<input type="number" name="meta_adsets[' . $s . '][age_max]"' . $idMax . ' min="13" max="65" value="65"></label>'
+        . '</div>';
+    $html .= '<label>Gender<select name="meta_adsets[' . $s . '][gender]"' . $idG . '>'
+        . '<option value="all" selected>All</option><option value="male">Men</option><option value="female">Women</option></select></label>';
+    $html .= '<p class="picker-hint">Pick up to 5 videos for this ad set — each becomes one ad. Press play on any video to watch it first.</p>';
+    $html .= '<label class="check"><input type="checkbox" class="grid-product-only" checked> Show only this product\'s videos</label>';
+    $html .= '<p class="picker-hint grid-count"></p>';
+    $html .= '<div class="creative-grid" data-creative-grid="meta"></div>';
+    $html .= '</div>';
+    return $html;
+};
 ?>
 <section class="card">
     <h1>New Campaign</h1>
@@ -459,67 +579,13 @@ $tickTiktok = $run !== 'meta';
             <input type="url" name="landing_url" id="landing-url" value="https://globalfreesouq.com/products/" placeholder="https://globalfreesouq.com/products/…">
         </label>
 
-        <fieldset>
-            <legend>Video (from the Creative Library)</legend>
-            <p class="picker-hint">Pick the product above and this list shows that product's videos — press play on any video to watch it here before you choose it.</p>
-            <div class="picker-modes">
-                <label class="check"><input type="radio" name="creative_filter" value="product" checked> This product</label>
-                <label class="check"><input type="radio" name="creative_filter" value="all"> All products</label>
-                <label class="check"><input type="radio" name="creative_filter" value="unassigned"> Unassigned</label>
-            </div>
-            <p class="picker-hint" id="creative-filter-hint">Showing all videos in the library.</p>
-            <div id="creative-picker">
-                <label class="check picker-none"><input type="radio" name="creative_id" value="0" checked> — choose later —</label>
-                <?php if (!$creatives): ?>
-                <p class="muted">The library is empty for now — upload a video in the Creative Library first.</p>
-                <?php else: ?>
-                <div class="creative-grid">
-                    <?php foreach ($creatives as $cr): ?>
-                    <label class="creative-card picker-card" data-product="<?= e($cr['product']) ?>">
-                        <video controls preload="none" playsinline src="creative_media.php?id=<?= (int)$cr['id'] ?>"></video>
-                        <span class="creative-meta">
-                            <span class="creative-title"><?= e($cr['title']) ?></span>
-                            <?php $markStatus = $creativeMarks[(int)$cr['id']] ?? ''; ?>
-                            <?php if ($markStatus !== ''): [$badgeClass, $badgeText] = $markBadge($markStatus); ?>
-                            <span class="mark-badge static <?= e($badgeClass) ?>"><?= e($badgeText) ?></span>
-                            <?php endif; ?>
-                            <span class="muted"><?= $cr['product'] !== '' ? e($cr['product']) : 'No product assigned' ?> · <?= number_format(((int)$cr['size_bytes']) / 1048576, 1) ?> MB</span>
-                        </span>
-                        <span class="picker-pick"><input type="radio" name="creative_id" value="<?= (int)$cr['id'] ?>"> Use this video</span>
-                    </label>
-                    <?php endforeach; ?>
-                </div>
-                <?php endif; ?>
-            </div>
-        </fieldset>
-        <p class="muted">Need to add a video first? Open the <a href="creatives.php">Creative Library</a> and upload it there — one upload can be used on both platforms.</p>
+        <p class="muted">Videos are picked further down, inside each platform's own section — Meta and TikTok each take their own videos. Need to add a video first? Open the <a href="creatives.php">Creative Library</a> and upload it there — one upload can be used on both platforms.</p>
 
         <fieldset>
             <legend><img class="picker-logo" src="assets/img/facebook.svg" alt=""> Meta — Facebook + Instagram</legend>
 
-            <label>Daily budget (SAR)
-                <input type="number" name="meta_daily_budget" id="meta-daily-budget" min="1" step="0.01" placeholder="e.g. 80">
-            </label>
-            <p class="picker-hint">The budget sits on the <strong>ad set</strong>, exactly like your Ads Manager campaigns.</p>
             <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" id="meta-acb" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
-            <p class="picker-hint">Leave unticked: the budget stays on the ad set (your normal setup).</p>
-
-            <div class="form-row">
-                <label>Age from
-                    <input type="number" name="meta_age_min" id="meta-age-min" min="13" max="65" value="18">
-                </label>
-                <label>Age to (65 = 65+)
-                    <input type="number" name="meta_age_max" id="meta-age-max" min="13" max="65" value="65">
-                </label>
-            </div>
-
-            <label>Gender
-                <select name="meta_gender" id="meta-gender">
-                    <option value="all" selected>All</option>
-                    <option value="male">Men</option>
-                    <option value="female">Women</option>
-                </select>
-            </label>
+            <p class="picker-hint">Leave unticked (your normal setup): every ad set below carries its own daily budget. Ticked: the budget moves to the campaign, and Ad Set 1's budget becomes the campaign budget.</p>
 
             <fieldset>
                 <legend>Placements</legend>
@@ -605,6 +671,14 @@ $tickTiktok = $run !== 'meta';
                     <option value="WHATSAPP_MESSAGE">Send WhatsApp message</option>
                 </select>
             </label>
+
+            <h3 class="subhead">Ad sets &amp; their videos</h3>
+            <p class="picker-hint">One campaign, as many ad sets as you want (up to 6). Every ad set targets the countries ticked at the top of the form and carries its own budget, ages and gender — and up to 5 videos; each video becomes one ad in that ad set, all sharing the texts and headlines above. An ad set with no video picked is created without ads.</p>
+            <div id="meta-adsets">
+                <?= $renderAdSetBlock(0, true) ?>
+            </div>
+            <button type="button" class="btn btn-small" id="add-adset">+ Add another ad set</button>
+            <p class="picker-hint" id="meta-total-hint"></p>
         </fieldset>
 
         <fieldset>
@@ -674,11 +748,30 @@ $tickTiktok = $run !== 'meta';
                     <option value="ORDER_NOW">Order now</option>
                 </select>
             </label>
+
+            <h3 class="subhead">Videos</h3>
+            <p class="picker-hint">TikTok's structure is <strong>one ad group per video, one ad in each</strong>. Pick up to 6 videos — every one gets its own ad group at the daily budget above, so the daily total is the budget × the number of videos. None picked = one ad group without an ad.</p>
+            <label class="check"><input type="checkbox" class="grid-product-only" checked> Show only this product's videos</label>
+            <p class="picker-hint grid-count" id="tiktok-video-summary"></p>
+            <div class="creative-grid" data-creative-grid="tiktok"></div>
         </fieldset>
 
         <button type="submit" class="btn btn-gold wide">Prepare campaign (paused)</button>
     </form>
 </section>
-<script src="assets/js/creative_picker.js" defer></script>
+<script type="application/json" id="creatives-data"><?= json_encode(array_map(static function ($cr) use ($creativeMarks, $markBadge) {
+    $st = $creativeMarks[(int)$cr['id']] ?? '';
+    [$bc, $bt] = $st !== '' ? $markBadge($st) : ['', ''];
+    return [
+        'id' => (int)$cr['id'],
+        'title' => (string)$cr['title'],
+        'product' => (string)$cr['product'],
+        'size' => number_format(((int)$cr['size_bytes']) / 1048576, 1) . ' MB',
+        'mark_class' => $bc,
+        'mark_text' => $bt,
+    ];
+}, $creatives), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?></script>
+<template id="meta-adset-template"><?= $renderAdSetBlock('__IDX__', false) ?></template>
+<script src="assets/js/adsets.js" defer></script>
 <script src="assets/js/auto_fill.js" defer></script>
 <?php require __DIR__ . '/_footer.php'; ?>

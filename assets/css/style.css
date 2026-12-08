@@ -422,3 +422,18 @@ table.mini tr.today-row td { background: var(--wait-bg); }
     padding: 4px 11px; cursor: pointer;
 }
 .mark-actions button:hover { color: var(--navy); border-color: var(--navy); }
+
+/* Flexible campaign structure (Dec 2026): Meta ad-set blocks + checkbox
+   video pickers. Cards highlight when their checkbox is ticked, matching
+   the radio behaviour the single-video picker had. */
+.picker-card:has(input[type="checkbox"]:checked) { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.subhead { margin: 22px 0 4px; font-size: 16px; color: var(--navy); }
+.adset-block {
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 14px 16px 16px; margin: 12px 0; background: #FBFCFE;
+}
+.adset-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 6px;
+}
+.adset-head .adset-title { font-size: 15px; color: var(--navy); }
