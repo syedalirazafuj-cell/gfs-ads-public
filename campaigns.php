@@ -325,7 +325,12 @@ require __DIR__ . '/_header.php';
             </div>
         </div>
         <?php if (!$byPlatform[$p]): ?>
-            <?php if ($p === 'tiktok'): ?>
+            <?php if ($p === 'tiktok' && platform_status('tiktok')['connected']): ?>
+            <div class="pending">
+                <div class="pending-title">TikTok connected</div>
+                <p>The first automatic sync will fill in the campaign data.</p>
+            </div>
+            <?php elseif ($p === 'tiktok'): ?>
             <div class="pending">
                 <div class="pending-title">Awaiting connection</div>
                 <p>Campaign data will appear here once TikTok is connected.</p>
