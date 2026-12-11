@@ -19,8 +19,50 @@ $metaAccount = (string)cfg('meta.ad_account_id', '');
 if ($metaAccount === '') {
     $metaAccount = '1804827687205315';
 }
+$tiktokStatus = platform_status('tiktok');
+$tiktokAppId = (string)cfg('tiktok.app_id', '');
+if ($tiktokAppId === '') {
+    $tiktokAppId = '7717778387124633606';
+}
+$tiktokSecretSaved = (string)cfg('tiktok.app_secret', '') !== '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($user['role'] ?? '') === 'main') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($user['role'] ?? '') === 'main'
+    && (string)($_POST['platform'] ?? '') === 'tiktok') {
+    Csrf::verify();
+    $appId = preg_replace('/\D+/', '', (string)($_POST['tiktok_app_id'] ?? ''));
+    $appSecret = trim((string)($_POST['tiktok_app_secret'] ?? ''));
+
+    if ($appId === '' || ($appSecret === '' && !$tiktokSecretSaved)) {
+        $message = 'Please keep the App ID filled in and paste the App Secret from the TikTok developer portal.';
+        $messageOk = false;
+    } else {
+        $configFile = GFS_ADS_HOME . '/private/config.php';
+        $config = require $configFile;
+        $config['tiktok']['app_id'] = $appId;
+        if ($appSecret !== '') {
+            $config['tiktok']['app_secret'] = $appSecret;
+        }
+        $configContent = "<?php\nreturn " . var_export($config, true) . ";\n";
+        if (file_put_contents($configFile, $configContent) === false) {
+            $message = 'The settings file could not be written on the server. Nothing was saved.';
+            $messageOk = false;
+        } else {
+            $backupDir = dirname(GFS_ADS_HOME) . '/gfs-backup';
+            if (!is_dir($backupDir)) {
+                @mkdir($backupDir, 0775, true);
+            }
+            @file_put_contents($backupDir . '/config.php', $configContent);
+            $GLOBALS['gfs_config'] = $config;
+            $tiktokAppId = $appId;
+            $tiktokSecretSaved = true;
+            $message = 'TikTok App ID and Secret saved on this server. Now tap "Authorise TikTok account" below and approve.';
+            $messageOk = true;
+        }
+    }
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($user['role'] ?? '') === 'main'
+    && (string)($_POST['platform'] ?? 'meta') === 'meta') {
     Csrf::verify();
     $token = trim((string)($_POST['meta_token'] ?? ''));
     $accountId = preg_replace('/\D+/', '', (string)($_POST['meta_account_id'] ?? ''));
@@ -126,18 +168,50 @@ require __DIR__ . '/_header.php';
     <?php endif; ?>
 </section>
 
-<section class="card soon-card">
+<section class="card">
     <div class="platform-head">
         <div class="platform-title">
             <img class="platform-logo" src="assets/img/tiktok.svg" alt="">
             <h2>TikTok</h2>
         </div>
-        <span class="badge badge-wait">Awaiting connection</span>
+        <?php if ($tiktokStatus['connected']): ?>
+            <span class="badge badge-ok">Connected</span>
+        <?php else: ?>
+            <span class="badge badge-wait">Awaiting connection</span>
+        <?php endif; ?>
     </div>
-    <div class="pending">
-        <div class="pending-title">Developer approval pending</div>
-        <p>TikTok connects the same way — one token, saved here — as soon as the TikTok developer application is approved and the advertiser authorisation is done. Nothing else needs to change.</p>
+    <p>Developer app: <strong>Global Free Souq Ads Tool (<?= e($tiktokAppId) ?>)</strong> — approved.</p>
+
+    <?php if (($user['role'] ?? '') !== 'main'): ?>
+        <div class="pending">
+            <div class="pending-title">Main account only</div>
+            <p>Connecting TikTok can only be done from the Main account.</p>
+        </div>
+    <?php else: ?>
+    <form method="post" action="connections.php" class="form">
+        <?= Csrf::field() ?>
+        <input type="hidden" name="platform" value="tiktok">
+        <div class="field">
+            <label for="tiktok_app_id">App ID</label>
+            <input type="text" id="tiktok_app_id" name="tiktok_app_id" value="<?= e($tiktokAppId) ?>" inputmode="numeric">
+        </div>
+        <div class="field">
+            <label for="tiktok_app_secret">App Secret (from the TikTok developer portal, Basic Information)</label>
+            <input type="password" id="tiktok_app_secret" name="tiktok_app_secret" autocomplete="off"
+                   placeholder="<?= $tiktokSecretSaved ? 'A secret is already saved — paste a new one only to replace it' : 'Paste the App Secret here' ?>">
+            <div class="hint">The secret is written to the private settings file on this server only. It is never shown again after saving.</div>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-gold">Save App ID &amp; Secret</button>
+        </div>
+    </form>
+    <?php if ($tiktokSecretSaved && !$tiktokStatus['connected']): ?>
+    <div class="form-actions" style="margin-top:14px;">
+        <a class="btn btn-gold" href="https://business-api.tiktok.com/portal/auth?app_id=<?= e($tiktokAppId) ?>&amp;state=gfs&amp;redirect_uri=<?= urlencode('https://ads.globalfreesouq.com/tiktok_callback.php') ?>">Authorise TikTok account</a>
     </div>
+    <div class="hint">Tap the button, sign in with the TikTok ads account, and approve. You will come back here automatically.</div>
+    <?php endif; ?>
+    <?php endif; ?>
 </section>
 
 <?php require __DIR__ . '/_footer.php'; ?>
