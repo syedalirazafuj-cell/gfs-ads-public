@@ -195,6 +195,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $metaPlIg      = !empty($_POST['meta_placement_instagram']);
     $metaCatalogue = !empty($_POST['meta_catalogue_ads']);
     $metaAcb       = !empty($_POST['meta_advantage_campaign_budget']);
+    $metaBudgetType = (($_POST['meta_budget_type'] ?? 'daily') === 'lifetime') ? 'lifetime' : 'daily';
     $metaBidRaw    = (string)($_POST['meta_bid_strategy'] ?? '');
     $metaBid       = in_array($metaBidRaw, ['LOWEST_COST_WITHOUT_CAP', 'LOWEST_COST_WITH_COST_CAP'], true) ? $metaBidRaw : 'LOWEST_COST_WITHOUT_CAP';
     $metaCostGoal  = (float)($_POST['meta_cost_goal'] ?? 0);
@@ -246,6 +247,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($metaStart !== null && $metaEnd !== null && $metaEnd <= $metaStart) {
             $errors[] = 'Meta: the end time must be after the start time.';
+        }
+        if ($metaBudgetType === 'lifetime' && !$metaAcb) {
+            $errors[] = 'Meta: a lifetime (campaign) budget needs Advantage campaign budget ON.';
+        }
+        if ($metaBudgetType === 'lifetime' && $metaEnd === null) {
+            $errors[] = 'Meta: a lifetime budget needs an end time.';
         }
     }
     if (in_array('tiktok', $platforms, true)) {
@@ -299,6 +306,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $settings = [
                     'landing_url' => $landingUrl,
                     'budget_level' => $metaAcb ? 'campaign' : 'adset',
+                    'budget_type' => $metaBudgetType,
                     'bid_strategy' => $metaBid,
                     'cost_goal' => $metaCostGoal > 0 ? $metaCostGoal : null,
                     'age_min' => $metaAdSets[0]['age_min'],
@@ -331,6 +339,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'daily_budget' => $budget,
                     'daily_budget_minor' => (int)round($metaAdSets[0]['daily_budget'] * 100),
                     'budget_level' => $metaAcb ? 'campaign' : 'adset',
+                    'budget_type' => $metaBudgetType,
                     'bid_strategy' => $metaBid,
                     'cost_goal_minor' => $metaCostGoal > 0 ? (int)round($metaCostGoal * 100) : null,
                     'age_min' => $metaAdSets[0]['age_min'],
@@ -585,6 +594,12 @@ $renderAdSetBlock = static function ($idx, bool $canonical): string {
             <legend><img class="picker-logo" src="assets/img/facebook.svg" alt=""> Meta — Facebook + Instagram</legend>
 
             <label class="check"><input type="checkbox" name="meta_advantage_campaign_budget" id="meta-acb" value="1"> Advantage campaign budget — move the budget to the campaign instead</label>
+            <label>Budget type (with Advantage campaign budget ON)
+                <select name="meta_budget_type" id="meta-budget-type">
+                    <option value="daily" selected>Daily budget</option>
+                    <option value="lifetime">Lifetime (campaign) budget — total for the whole run, needs an end time</option>
+                </select>
+            </label>
             <p class="picker-hint">Leave unticked (your normal setup): every ad set below carries its own daily budget. Ticked: the budget moves to the campaign, and Ad Set 1's budget becomes the campaign budget.</p>
 
             <fieldset>
