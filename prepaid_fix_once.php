@@ -33,7 +33,7 @@ foreach (($cod['data']['data'] ?? []) as $a) {
         $vd = $a['creative']['object_story_spec']['video_data'] ?? [];
         $out['tea67_ads'][] = ['id' => $a['id'], 'name' => $a['name'], 'status' => $a['status'] ?? null,
             'effective_status' => $a['effective_status'] ?? null, 'video_id' => $vd['video_id'] ?? null];
-        if ($tea === null && !empty($vd['video_id'])) $tea = $a;
+        if (preg_match('/Tea\s*6\b/i', $a['name']) && !empty($vd['video_id'])) $tea = $a;
     }
 }
 if ($mode !== 'apply') { echo json_encode($out, JSON_UNESCAPED_UNICODE); exit; }
