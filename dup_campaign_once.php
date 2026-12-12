@@ -54,4 +54,38 @@ if($mode==='run'){
  echo json_encode(['ok'=>true,'dup_id'=>$dup,'copy_resp'=>$copy,'before'=>$before,'dup'=>$after,'pause_orig'=>[$pc,$pr],'orig_after'=>snap($orig)]);
  exit;
 }
+
+if($mode==='run2'){
+ $before=snap($orig); $os=$before['adsets'][0];
+ // 1 campaign shallow copy
+ [$code,$copy]=req('POST',"$orig/copies",['deep_copy'=>'false','status_option'=>'PAUSED']);
+ $dup=(string)($copy['copied_campaign_id']??$copy['id']??'');
+ if($dup===''){echo json_encode(['ok'=>false,'step'=>'camp_copy','code'=>$code,'resp'=>$copy]);exit;}
+ // 2 adset copy into dup
+ [$code2,$scopy]=req('POST',$os['id'].'/copies',['campaign_id'=>$dup,'deep_copy'=>'false','status_option'=>'PAUSED']);
+ $dset=(string)($scopy['copied_adset_id']??$scopy['id']??'');
+ if($dset===''){echo json_encode(['ok'=>false,'step'=>'adset_copy','dup_id'=>$dup,'code'=>$code2,'resp'=>$scopy]);exit;}
+ // 3 ads copy each
+ $newAds=[];
+ foreach($os['ads'] as $a){
+   [$ac,$acopy]=req('POST',$a['id'].'/copies',['adset_id'=>$dset,'status_option'=>'PAUSED']);
+   $nid=(string)($acopy['copied_ad_id']??$acopy['id']??'');
+   if($nid===''){echo json_encode(['ok'=>false,'step'=>'ad_copy','src'=>$a['id'],'dup_id'=>$dup,'dset'=>$dset,'code'=>$ac,'resp'=>$acopy,'done'=>$newAds]);exit;}
+   $newAds[]=$nid;
+ }
+ $dsnap=snap($dup); $adCount=0; foreach($dsnap['adsets'] as $x){$adCount+=count($x['ads']);}
+ if(count($dsnap['adsets'])!==1||$adCount!==4||(string)($dsnap['campaign']['lifetime_budget']??'')!=='8000'){
+   echo json_encode(['ok'=>false,'step'=>'verify','dup_id'=>$dup,'dup'=>$dsnap]);exit;}
+ // activate ads, adset, campaign
+ foreach($dsnap['adsets'] as $x){foreach($x['ads'] as $a){req('POST',$a['id'],['status'=>'ACTIVE']);}}
+ req('POST',$dset,['status'=>'ACTIVE']); req('POST',$dup,['status'=>'ACTIVE']);
+ $after=snap($dup);
+ if(($after['campaign']['status']??'')!=='ACTIVE'){echo json_encode(['ok'=>false,'step'=>'activate','dup_id'=>$dup,'dup'=>$after]);exit;}
+ // pause original all levels: ads, adset, campaign
+ foreach($os['ads'] as $a){req('POST',$a['id'],['status'=>'PAUSED']);}
+ req('POST',$os['id'],['status'=>'PAUSED']); req('POST',$orig,['status'=>'PAUSED']);
+ echo json_encode(['ok'=>true,'dup_id'=>$dup,'dup'=>$after,'orig_after'=>snap($orig)]);
+ exit;
+}
+
 echo json_encode(['ok'=>false,'error'=>'bad mode']);
