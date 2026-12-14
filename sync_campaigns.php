@@ -60,7 +60,7 @@ function mark_synced(PDO $pdo, string $platform): void
     $stmt->execute([$now, $now, $platform]);
 }
 
-$pdo = db();
+$pdo = Database::pdo();
 
 // --- TikTok: list all campaigns in the connected advertiser account ---
 try {
