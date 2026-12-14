@@ -21,7 +21,7 @@ try {
                 COALESCE(SUM(results),0) AS results,
                 COALESCE(SUM(impressions),0) AS impressions,
                 COALESCE(SUM(clicks),0) AS clicks
-           FROM daily_stats WHERE stat_date >= ? GROUP BY platform'
+           FROM campaign_daily_stats WHERE stat_date >= ? GROUP BY platform'
     );
     $stmt->execute([$since]);
     foreach ($stmt->fetchAll() as $r) {
@@ -34,7 +34,7 @@ try {
 
     $stmt = $pdo->prepare(
         'SELECT campaign_name, stat_date, impressions, clicks, spend, currency, results
-           FROM daily_stats WHERE platform = ? AND stat_date >= ?
+           FROM campaign_daily_stats WHERE platform = ? AND stat_date >= ?
           ORDER BY stat_date DESC, spend DESC LIMIT 15'
     );
     foreach (['meta', 'tiktok'] as $p) {
