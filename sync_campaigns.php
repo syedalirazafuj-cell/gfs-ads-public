@@ -46,11 +46,11 @@ function ensure_campaign(PDO $pdo, string $platform, string $accountId, string $
 {
     $stmt = $pdo->prepare(
         'INSERT INTO campaign_daily_stats '
-        . '(platform, account_id, campaign_id, campaign_name, status, stat_date, impressions, clicks, spend, results, currency) '
-        . 'VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?) '
+        . '(platform, campaign_id, campaign_name, status, stat_date, impressions, clicks, spend, results, currency) '
+        . 'VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0, ?) '
         . 'ON DUPLICATE KEY UPDATE campaign_name = VALUES(campaign_name), status = VALUES(status)'
     );
-    $stmt->execute([$platform, $accountId, $campaignId, $name, $status, date('Y-m-d'), $currency]);
+    $stmt->execute([$platform, $campaignId, $name, $status, date('Y-m-d'), $currency]);
 }
 
 function mark_synced(PDO $pdo, string $platform): void
@@ -106,7 +106,7 @@ try {
         }
     }
 } catch (Throwable $e) {
-    echo 'TikTok: error (' . get_class($e) . ")\n";
+    echo 'TikTok: error (' . get_class($e) . ': ' . $e->getMessage() . ")\n";
 }
 
 // --- Meta: list all campaigns in the connected ad account ---
@@ -151,7 +151,7 @@ try {
         }
     }
 } catch (Throwable $e) {
-    echo 'Meta: error (' . get_class($e) . ")\n";
+    echo 'Meta: error (' . get_class($e) . ': ' . $e->getMessage() . ")\n";
 }
 
 echo 'sync_campaigns done at ' . date('Y-m-d H:i:s') . "\n";
